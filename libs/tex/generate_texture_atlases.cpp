@@ -13,6 +13,7 @@
 #include <fstream>
 
 #include <util/timer.h>
+#include <util/strings.h>
 #include <mve/image_tools.h>
 
 #include "defines.h"
@@ -91,7 +92,13 @@ bool comp(TexturePatch::ConstPtr first, TexturePatch::ConstPtr second) {
 
 void
 generate_texture_atlases(std::vector<TexturePatch::Ptr> * orig_texture_patches,
-    Settings const & settings, std::vector<TextureAtlas::Ptr> * texture_atlases, mve::ImageType type, bool grayscale) {
+    Settings const & settings, std::vector<TextureAtlas::Ptr> * texture_atlases, mve::ImageType type, bool grayscale,
+    std::string const & write_prefix) {
+
+    /* PATCH18: an 8-bit colour atlas is written to disk (with the name the model will give it) as soon as it is full, and
+     * its image released; before, all atlases stayed in memory until the model was saved */
+    bool const write_early = settings.patch18 && !write_prefix.empty() && type == mve::IMAGE_TYPE_UINT8 && !grayscale;
+    std::size_t written = 0;
 
     std::list<TexturePatch::ConstPtr> texture_patches;
 
@@ -154,6 +161,13 @@ generate_texture_atlases(std::vector<TexturePatch::Ptr> * orig_texture_patches,
 //         #pragma omp task
 // #endif
         texture_atlas->finalize();
+
+        if (write_early) {
+            /* the name build_model gives this atlas: material + its number, as material_lib saves it */
+            std::string const name = std::string("material") + util::string::get_filled(texture_atlases->size() - 1, 4);
+            texture_atlas->write_and_release(write_prefix + "_" + name + "_map_Kd.png");
+            written += 1;
+        }
     }
 
     std::cout << "\r\tWorking on atlas " << texture_atlases->size()
@@ -164,6 +178,9 @@ generate_texture_atlases(std::vector<TexturePatch::Ptr> * orig_texture_patches,
 //     #pragma omp taskwait
 // #endif
     std::cout << "done. (Took: " << timer.get_elapsed_sec() << "s)" << std::endl;
+    if (write_early) {
+        std::cout << "\t[PATCH18] " << written << " texture atlases written to disk as soon as each was full" << std::endl;
+    }
 
     // /* End of single region */
     // }

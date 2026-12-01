@@ -27,6 +27,7 @@
 #define VIEW_SURVEYS "view_surveys"
 #define SURVEY_MAX_ANGLE "survey_max_angle"
 #define WRITE_LABELING "write_labeling"
+#define NO_PATCH18 "no_patch18"
 
 Arguments parse_args(int argc, char **argv) {
     util::Arguments args;
@@ -123,6 +124,8 @@ Arguments parse_args(int argc, char **argv) {
         "Angle from straight down within which a survey's view counts as seeing a face [25]");
     args.add_option('\0', WRITE_LABELING, false,
         "Write the labeling (the view of every face) and the view names, also with no_intermediate_results");
+    args.add_option('\0', NO_PATCH18, false,
+        "Keep texture patches as float and all texture atlases in memory until the end (as before PATCH18; for comparison)");
     args.parse(argc, argv);
 
     Arguments conf;
@@ -201,6 +204,8 @@ Arguments parse_args(int argc, char **argv) {
                 conf.settings.survey_max_angle = std::stof(i->arg);
             } else if (i->opt->lopt == WRITE_LABELING) {
                 conf.write_labeling = true;
+            } else if (i->opt->lopt == NO_PATCH18) {
+                conf.settings.patch18 = false;
             } else {
                 throw std::invalid_argument("Invalid long option");
             }

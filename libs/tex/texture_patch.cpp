@@ -25,11 +25,22 @@ TexturePatch::TexturePatch(int label, std::vector<std::size_t> const & faces,
     blending_mask = mve::ByteImage::create(get_width(), get_height(), 1);
 }
 
+TexturePatch::TexturePatch(int label, std::vector<std::size_t> const & faces,
+    std::vector<math::Vec2f>  const & texcoords, mve::ByteImage::Ptr bytes)
+    : label(label), faces(faces), texcoords(texcoords), bytes(bytes), keep_bytes(true) {
+
+    validity_mask = mve::ByteImage::create(get_width(), get_height(), 1);
+    validity_mask->fill(255);
+    blending_mask = mve::ByteImage::create(get_width(), get_height(), 1);
+}
+
 TexturePatch::TexturePatch(TexturePatch const & texture_patch) {
     label = texture_patch.label;
     faces = std::vector<std::size_t>(texture_patch.faces);
     texcoords = std::vector<math::Vec2f>(texture_patch.texcoords);
-    image = texture_patch.image->duplicate();
+    if (texture_patch.image != NULL) image = texture_patch.image->duplicate();
+    if (texture_patch.bytes != NULL) bytes = texture_patch.bytes->duplicate();
+    keep_bytes = texture_patch.keep_bytes;
     validity_mask = texture_patch.validity_mask->duplicate();
     if (texture_patch.blending_mask != NULL) {
         blending_mask = texture_patch.blending_mask->duplicate();
@@ -39,8 +50,42 @@ TexturePatch::TexturePatch(TexturePatch const & texture_patch) {
 const float sqrt_2 = sqrt(2);
 
 void
+TexturePatch::to_float(void) {
+    if (image != NULL || bytes == NULL) return;
+    /* the same values as mve::image::byte_to_float_image: v / 255 */
+    image = mve::FloatImage::create(bytes->width(), bytes->height(), bytes->channels());
+    for (int i = 0; i < bytes->get_value_amount(); ++i)
+        image->at(i) = static_cast<float>(bytes->at(i)) / 255.0f;
+    bytes.reset();
+}
+
+void
+TexturePatch::to_bytes(void) {
+    if (!keep_bytes || image == NULL) return;
+    /* A colour adjustment can push values past black or white; float keeps them, and the Poisson blending of local seam
+     * leveling uses them before the atlas clips them at the end. 8-bit would clip them now and the blending would come
+     * out differently around bright and dark spots (tested: up to 35 steps of 255). Such a patch stays float, so the
+     * 8-bit path differs from float by rounding only (at most 1 step). Half a step past either end is still rounding. */
+    float const lo = -0.5f / 255.0f, hi = 1.0f + 0.5f / 255.0f;
+    for (int i = 0; i < image->get_value_amount(); ++i) {
+        float const v = image->at(i);
+        if (!(v >= lo && v <= hi)) return;
+    }
+    /* the same values as mve::image::float_to_byte_image(image, 0, 1), which the texture atlas applies at the end */
+    bytes = mve::ByteImage::create(image->width(), image->height(), image->channels());
+    for (int i = 0; i < image->get_value_amount(); ++i) {
+        float const value = 255.0f * std::min(1.0f, std::max(0.0f, image->at(i)));
+        bytes->at(i) = static_cast<uint8_t>(value + 0.5f);
+    }
+    image.reset();
+}
+
+void
 TexturePatch::adjust_colors(std::vector<math::Vec3f> const & adjust_values) {
     assert(blending_mask != NULL);
+
+    /* PATCH18: float while the colours change, 8-bit again afterwards */
+    to_float();
 
     validity_mask->fill(0);
 
@@ -113,6 +158,8 @@ TexturePatch::adjust_colors(std::vector<math::Vec3f> const & adjust_values) {
             std::copy(color.begin(), color.end(), &image->at(i, 0));
         }
     }
+
+    to_bytes();
 }
 
 bool TexturePatch::valid_pixel(math::Vec2f pixel) const {
@@ -164,7 +211,32 @@ TexturePatch::get_pixel_value(math::Vec2f pixel) const {
     assert(valid_pixel(pixel));
 
     math::Vec3f color;
-    image->linear_at(pixel[0], pixel[1], *color);
+    if (image != NULL) {
+        image->linear_at(pixel[0], pixel[1], *color);
+        return color;
+    }
+
+    /* PATCH18: bilinear on the 8-bit pixels, each taken as v / 255 like the float pixels it replaces (read only, so
+     * several threads may read one patch) */
+    float const width = static_cast<float>(get_width());
+    float const height = static_cast<float>(get_height());
+    float const x = std::max(0.0f, std::min(width - 1.0f, pixel[0]));
+    float const y = std::max(0.0f, std::min(height - 1.0f, pixel[1]));
+    int const floor_x = static_cast<int>(x);
+    int const floor_y = static_cast<int>(y);
+    int const floor_xp1 = std::min(floor_x + 1, get_width() - 1);
+    int const floor_yp1 = std::min(floor_y + 1, get_height() - 1);
+    float const w1 = x - static_cast<float>(floor_x);
+    float const w0 = 1.0f - w1;
+    float const w3 = y - static_cast<float>(floor_y);
+    float const w2 = 1.0f - w3;
+    for (int c = 0; c < 3; ++c) {
+        float const v00 = static_cast<float>(bytes->at(floor_x, floor_y, c)) / 255.0f;
+        float const v10 = static_cast<float>(bytes->at(floor_xp1, floor_y, c)) / 255.0f;
+        float const v01 = static_cast<float>(bytes->at(floor_x, floor_yp1, c)) / 255.0f;
+        float const v11 = static_cast<float>(bytes->at(floor_xp1, floor_yp1, c)) / 255.0f;
+        color[c] = v00 * (w0 * w2) + v10 * (w1 * w2) + v01 * (w0 * w3) + v11 * (w1 * w3);
+    }
     return color;
 }
 
@@ -173,12 +245,15 @@ TexturePatch::set_pixel_value(math::Vec2i pixel, math::Vec3f color) {
     assert(blending_mask != NULL);
     assert(valid_pixel(pixel));
 
+    to_float();
+
     std::copy(color.begin(), color.end(), &image->at(pixel[0], pixel[1], 0));
     blending_mask->at(pixel[0], pixel[1], 0) = 128;
 }
 
 void
 TexturePatch::blend(mve::FloatImage::ConstPtr orig) {
+    to_float();
     poisson_blend(orig, blending_mask, image, 1.0f);
 
     /* Invalidate all pixels outside the boundary. */

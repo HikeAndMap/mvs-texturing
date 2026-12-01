@@ -66,8 +66,9 @@ build_model(mve::TriangleMesh::ConstPtr mesh,
         const std::size_t n = material_lib.size();
         material.name = std::string("material") + util::string::get_filled(n, 4);
         material.diffuse_map = texture_atlas->get_image();
+        material.written = texture_atlas->is_written(); /* PATCH18 */
 
-        if (texture_atlas->is_grayscale()){
+        if (!material.written && texture_atlas->is_grayscale()){
             // Use only first channel (other two should be the same)
             if (material.diffuse_map->get_type() == mve::IMAGE_TYPE_FLOAT){
                 material.diffuse_map = condense_grayscale<float>(std::dynamic_pointer_cast<mve::FloatImage>(texture_atlas->get_image()));

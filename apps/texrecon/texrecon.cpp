@@ -203,12 +203,35 @@ int main(int argc, char **argv) {
         std::cout << "Generating texture patches:" << std::endl;
         tex::generate_texture_patches(graph, mesh, mesh_info, &texture_views,
             conf.settings, &vertex_projection_infos, &texture_patches);
+        /* PATCH18: how many patches are 8-bit now (a colour adjustment that pushes a value past black or white leaves its
+         * patch float), what their pixels take, and what they would take as float */
+        auto patch18_report = [&](char const * when) {
+            std::size_t compact = 0, pixels = 0, held = 0;
+            for (TexturePatch::ConstPtr texture_patch : texture_patches) {
+                if (texture_patch->get_byte_image() != NULL) compact += 1;
+                pixels += static_cast<std::size_t>(texture_patch->get_width()) * texture_patch->get_height();
+                held += texture_patch->pixel_bytes();
+            }
+            double const gib = 1024.0 * 1024.0 * 1024.0;
+            char sizes[96];
+            if (conf.settings.patch18) {
+                std::snprintf(sizes, sizeof(sizes), "%.2f GiB (all float: %.2f GiB)", held / gib, pixels * 12.0 / gib);
+                std::cout << "\t[PATCH18] " << when << ": " << compact << " of " << texture_patches.size()
+                    << " texture patches 8-bit; " << pixels / 1000000 << " million pixels take " << sizes << std::endl;
+            } else {
+                std::snprintf(sizes, sizeof(sizes), "%.2f GiB", held / gib);
+                std::cout << "\t[PATCH18] off (--no_patch18), " << when << ": " << texture_patches.size()
+                    << " texture patches as float, " << pixels / 1000000 << " million pixels take " << sizes << std::endl;
+            }
+        };
+        patch18_report("cut from the photos");
         step_timer.step("texture patches");
 
         if (conf.settings.global_seam_leveling) {
             std::cout << "Running global seam leveling:" << std::endl;
             tex::global_seam_leveling(graph, mesh, mesh_info, vertex_projection_infos, &texture_patches);
             timer.measure("Running global seam leveling");
+            patch18_report("after global seam leveling");
             step_timer.step("global seam leveling");
         } else {
             ProgressCounter texture_patch_counter("Calculating validity masks for texture patches", texture_patches.size());
@@ -231,6 +254,7 @@ int main(int argc, char **argv) {
         if (conf.settings.local_seam_leveling) {
             std::cout << "Running local seam leveling:" << std::endl;
             tex::local_seam_leveling(graph, mesh, vertex_projection_infos, &texture_patches);
+            patch18_report("after local seam leveling");
             step_timer.step("local seam leveling");
         }
         timer.measure("Running local seam leveling");
@@ -239,7 +263,8 @@ int main(int argc, char **argv) {
         std::cout << "Generating texture atlases:" << std::endl;
 
         bool grayscale = texture_views.front().is_grayscale();
-        tex::generate_texture_atlases(&texture_patches, conf.settings, &texture_atlases, type, grayscale);
+        tex::generate_texture_atlases(&texture_patches, conf.settings, &texture_atlases, type, grayscale,
+            conf.out_prefix);
         step_timer.step("texture atlases");
     }
     step_timer.step("texture patches freed");

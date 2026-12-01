@@ -127,6 +127,18 @@ generate_candidate(int label, TextureView const & texture_view,
         texcoords[i] = texcoords[i] - min;
     }
 
+    /* PATCH18: an 8-bit photo without tone mapping gives a patch that keeps its pixels as 8-bit - exactly the values the
+     * float patch would hold (v / 255) until a colour adjustment changes them */
+    if (settings.patch18 && settings.tone_mapping == TONE_MAPPING_NONE
+        && view_image->get_type() == mve::IMAGE_TYPE_UINT8) {
+        mve::ByteImage::Ptr byte_image = mve::image::crop(texture_view.get_image<uint8_t>(), width, height, min_x, min_y,
+            *math::Vec3uc(255, 0, 255));
+        TexturePatchCandidate texture_patch_candidate =
+            {Rect<int>(min_x, min_y, max_x, max_y),
+                TexturePatch::create(label, faces, texcoords, byte_image)};
+        return texture_patch_candidate;
+    }
+
     mve::FloatImage::Ptr image;
     if (view_image->get_type() == mve::IMAGE_TYPE_FLOAT){
         mve::FloatImage::Ptr float_image = texture_view.get_image<float>();

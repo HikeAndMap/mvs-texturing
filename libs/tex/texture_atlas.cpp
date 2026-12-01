@@ -96,12 +96,20 @@ TextureAtlas::insert(TexturePatch::ConstPtr texture_patch) {
     /* Update texture atlas and its validity mask. */
 
 
+    if (texture_patch->get_image() == NULL && image->get_type() != mve::IMAGE_TYPE_UINT8) {
+        /* PATCH18: 8-bit patches come only from 8-bit photos, whose atlas is 8-bit too */
+        throw util::Exception("An 8-bit texture patch for a texture atlas that is not 8-bit");
+    }
+
     if (image->get_type() == mve::IMAGE_TYPE_FLOAT){
         copy_into<float>(texture_patch->get_image(), rect.min_x, rect.min_y, std::dynamic_pointer_cast<mve::FloatImage>(image), padding);
     }else if (image->get_type() == mve::IMAGE_TYPE_UINT16){
         mve::RawImage::Ptr patch_image = float_to_raw_image(
                 texture_patch->get_image(), 0.0f, 1.0f);
         copy_into<uint16_t>(patch_image, rect.min_x, rect.min_y, std::dynamic_pointer_cast<mve::RawImage>(image), padding);
+    }else if (texture_patch->get_byte_image() != NULL){
+        /* PATCH18: an 8-bit patch is copied as it is: the same bytes float_to_byte_image would make of its float pixels */
+        copy_into<uint8_t>(texture_patch->get_byte_image(), rect.min_x, rect.min_y, std::dynamic_pointer_cast<mve::ByteImage>(image), padding);
     }else{
         mve::ByteImage::Ptr patch_image = mve::image::float_to_byte_image(
                 texture_patch->get_image(), 0.0f, 1.0f);
@@ -294,4 +302,14 @@ TextureAtlas::finalize() {
     this->merge_texcoords();
 
     this->finalized = true;
+}
+
+void
+TextureAtlas::write_and_release(std::string const & filename) {
+    if (!finalized || image == NULL || image->get_type() != mve::IMAGE_TYPE_UINT8) {
+        throw util::Exception("Only a finished 8-bit texture atlas can be written early");
+    }
+    mve::image::save_png_file(std::dynamic_pointer_cast<mve::ByteImage>(image), filename);
+    image.reset();
+    written = true;
 }

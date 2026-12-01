@@ -16,6 +16,8 @@
 struct Material {
     std::string name;
     mve::ImageBase::Ptr diffuse_map;
+    /* PATCH18: the map was already written as <prefix>_<name>_map_Kd.png (diffuse_map is empty) */
+    bool written = false;
 };
 
 /**

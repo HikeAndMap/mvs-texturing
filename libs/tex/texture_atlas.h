@@ -11,6 +11,7 @@
 #define TEX_TEXTUREATLAS_HEADER
 
 
+#include <string>
 #include <vector>
 
 #include <util/exception.h>
@@ -37,6 +38,8 @@ class TextureAtlas {
         unsigned int const size;
         unsigned int const padding;
         bool finalized;
+        /* PATCH18: the image was written to disk and released */
+        bool written = false;
         bool grayscale;
 
         Faces faces;
@@ -63,6 +66,11 @@ class TextureAtlas {
         Texcoords const & get_texcoords(void) const;
         mve::ImageBase::Ptr get_image(void) const;
 
+        /** PATCH18: writes the finished 8-bit image as a PNG and releases it (only the faces and texcoords stay). */
+        void write_and_release(std::string const & filename);
+        /** PATCH18: the image was written to disk by write_and_release. */
+        bool is_written(void) const;
+
         bool insert(TexturePatch::ConstPtr texture_patch);
 
         void finalize(void);
@@ -87,6 +95,11 @@ TextureAtlas::get_texcoord_ids(void) const {
 inline TextureAtlas::Texcoords const &
 TextureAtlas::get_texcoords(void) const {
     return texcoords;
+}
+
+inline bool
+TextureAtlas::is_written(void) const {
+    return written;
 }
 
 inline mve::ImageBase::Ptr
