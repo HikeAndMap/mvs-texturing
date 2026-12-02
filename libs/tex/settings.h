@@ -133,8 +133,8 @@ struct Settings {
     /* PATCH11: in nadir mode (the 2.5D mesh of the orthophoto) a face more than steep_face_angle from level (a wall the
      * mesh made a slope) is painted only from its views within steep_view_margin of its most straight-down view. 0: off.
      * Not texrecon options. */
-    /* PATCH18: texture patches cut from 8-bit photos keep their pixels as 8-bit between colour adjustments (3 bytes a
-     * pixel instead of 12), and every texture atlas is written to disk as soon as it is full instead of all at the end.
+    /* PATCH18: texture patches cut from 8-bit photos keep their pixels packed as 16-bit between colour adjustments (6
+     * bytes a pixel instead of 12), and every texture atlas is written to disk as soon as it is full instead of all at the end.
      * texrecon --no_patch18 switches both off (as before), for comparison. */
     bool patch18 = true;
 

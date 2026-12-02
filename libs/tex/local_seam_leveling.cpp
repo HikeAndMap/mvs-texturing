@@ -188,7 +188,7 @@ local_seam_leveling(UniGraph const & graph, mve::TriangleMesh::ConstPtr mesh,
     for (std::int64_t i = 0; i < texture_patches->size(); ++i) {
 #endif
         TexturePatch::Ptr texture_patch = texture_patches->at(i);
-        /* PATCH18: get_image turns an 8-bit patch into float for the blending; to_bytes below turns it back */
+        /* PATCH18: get_image turns a packed patch into float for the blending; to_packed below packs it again */
         mve::FloatImage::Ptr image = texture_patch->get_image()->duplicate();
 
         /* Apply colors. */
@@ -209,7 +209,7 @@ local_seam_leveling(UniGraph const & graph, mve::TriangleMesh::ConstPtr mesh,
 
         texture_patch->blend(image);
         texture_patch->release_blending_mask();
-        texture_patch->to_bytes();
+        texture_patch->to_packed();
         texture_patch_counter.inc();
     }
 }

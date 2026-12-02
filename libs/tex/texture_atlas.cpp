@@ -97,8 +97,8 @@ TextureAtlas::insert(TexturePatch::ConstPtr texture_patch) {
 
 
     if (texture_patch->get_image() == NULL && image->get_type() != mve::IMAGE_TYPE_UINT8) {
-        /* PATCH18: 8-bit patches come only from 8-bit photos, whose atlas is 8-bit too */
-        throw util::Exception("An 8-bit texture patch for a texture atlas that is not 8-bit");
+        /* PATCH18: packed patches come only from 8-bit photos, whose atlas is 8-bit too */
+        throw util::Exception("A packed texture patch for a texture atlas that is not 8-bit");
     }
 
     if (image->get_type() == mve::IMAGE_TYPE_FLOAT){
@@ -107,9 +107,9 @@ TextureAtlas::insert(TexturePatch::ConstPtr texture_patch) {
         mve::RawImage::Ptr patch_image = float_to_raw_image(
                 texture_patch->get_image(), 0.0f, 1.0f);
         copy_into<uint16_t>(patch_image, rect.min_x, rect.min_y, std::dynamic_pointer_cast<mve::RawImage>(image), padding);
-    }else if (texture_patch->get_byte_image() != NULL){
-        /* PATCH18: an 8-bit patch is copied as it is: the same bytes float_to_byte_image would make of its float pixels */
-        copy_into<uint8_t>(texture_patch->get_byte_image(), rect.min_x, rect.min_y, std::dynamic_pointer_cast<mve::ByteImage>(image), padding);
+    }else if (texture_patch->get_packed_image() != NULL){
+        /* PATCH18: a packed patch gives the bytes float_to_byte_image would make of its float pixels */
+        copy_into<uint8_t>(texture_patch->atlas_bytes(), rect.min_x, rect.min_y, std::dynamic_pointer_cast<mve::ByteImage>(image), padding);
     }else{
         mve::ByteImage::Ptr patch_image = mve::image::float_to_byte_image(
                 texture_patch->get_image(), 0.0f, 1.0f);

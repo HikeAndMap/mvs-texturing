@@ -25,11 +25,14 @@ int const texture_patch_border = 1;
   * Contains additionaly to the rectangular part of the TextureView
   * the faces which it textures and their relative texture coordinates.
   *
-  * PATCH18: a patch cut from an 8-bit photo can keep its pixels as 8-bit (3 bytes a pixel instead of 12 as float). It is
-  * turned into float only while its colours are adjusted (global and local seam leveling) and back to 8-bit afterwards;
-  * reading a colour (get_pixel_value) works on the 8-bit pixels directly. All patches of a survey are held at the same
-  * time until the texture atlases are made: as float that was most of the texturing memory (Alfonso Tabora, 60 ha:
-  * about 115 GiB).
+  * PATCH18: a patch cut from an 8-bit photo keeps its pixels packed as 16-bit numbers (6 bytes a pixel instead of 12 as
+  * float): 65,536 steps from -0.5 to 1.5, so a colour adjustment may push a value past black or white (it is clipped only
+  * in the atlas, as before) and the steps (0.00003) are about 1/130 of an 8-bit step. It is turned into float only while
+  * its colours are adjusted (global and local seam leveling) and packed again afterwards; reading a colour
+  * (get_pixel_value) works on the packed pixels directly. All patches of a survey are held at the same time until the
+  * texture atlases are made: as float that was most of the texturing memory (Alfonso Tabora, 60 ha: about 115 GiB).
+  * A first version kept 8-bit and left a patch float once a value lay past black or white: on Pityer that was almost
+  * every large patch after global seam leveling (3.23 of 3.30 GiB stayed float), so it saved nothing.
   */
 class TexturePatch {
     public:
@@ -43,10 +46,10 @@ class TexturePatch {
         Faces faces;
         Texcoords texcoords;
         mve::FloatImage::Ptr image;
-        /* PATCH18: the pixels as 8-bit while the patch is kept compact (then image is empty) */
-        mve::ByteImage::Ptr bytes;
-        /* PATCH18: the patch goes back to 8-bit after each colour adjustment */
-        bool keep_bytes = false;
+        /* PATCH18: the pixels packed as 16-bit while the patch is compact (then image is empty) */
+        mve::RawImage::Ptr packed;
+        /* PATCH18: the patch is packed again after each colour adjustment */
+        bool keep_packed = false;
         mve::ByteImage::Ptr validity_mask;
         mve::ByteImage::Ptr blending_mask;
 
@@ -55,7 +58,7 @@ class TexturePatch {
         TexturePatch(int _label, std::vector<std::size_t> const & _faces,
             std::vector<math::Vec2f>  const & _texcoords, mve::FloatImage::Ptr _image);
 
-        /** PATCH18: constructs a texture patch that keeps its pixels as 8-bit. */
+        /** PATCH18: constructs a texture patch from the pixels of an 8-bit photo, kept packed as 16-bit. */
         TexturePatch(int _label, std::vector<std::size_t> const & _faces,
             std::vector<math::Vec2f>  const & _texcoords, mve::ByteImage::Ptr _bytes);
 
@@ -67,15 +70,18 @@ class TexturePatch {
         static TexturePatch::Ptr create(int label, std::vector<std::size_t> const & faces,
             std::vector<math::Vec2f> const & texcoords, mve::ByteImage::Ptr bytes);
 
-        /** PATCH18: the patch keeps its pixels as 8-bit between colour adjustments. */
-        bool keeps_bytes(void) const;
+        /** PATCH18: the patch keeps its pixels packed between colour adjustments. */
+        bool keeps_packed(void) const;
         /** PATCH18: the pixels as float (for a colour adjustment); nothing when they are already. */
         void to_float(void);
-        /** PATCH18: the pixels back to 8-bit (rounded) when the patch keeps them so - unless a value lies past black or
-          * white (a colour adjustment can push it there): then the patch stays float, as before PATCH18. */
-        void to_bytes(void);
-        /** PATCH18: the 8-bit pixels while the patch is compact, else nothing. */
-        mve::ByteImage::ConstPtr get_byte_image(void) const;
+        /** PATCH18: the pixels packed again when the patch keeps them so - unless a value lies beyond -0.5 .. 1.5 (never
+          * seen): then the patch stays float, as before PATCH18. */
+        void to_packed(void);
+        /** PATCH18: the packed pixels while the patch is compact, else nothing. */
+        mve::RawImage::ConstPtr get_packed_image(void) const;
+        /** PATCH18: the 8-bit pixels the texture atlas takes: what float_to_byte_image(image, 0, 1) makes of the float
+          * pixels (clipped to black and white, rounded); for a float patch as well. */
+        mve::ByteImage::Ptr atlas_bytes(void) const;
         /** PATCH18: the bytes the pixels take now. */
         std::size_t pixel_bytes(void) const;
 
@@ -98,7 +104,7 @@ class TexturePatch {
         /** The pixels as float (PATCH18: a compact patch is turned into float first). */
         mve::FloatImage::Ptr get_image(void);
 
-        /** The float pixels; empty while the patch is compact (PATCH18), see get_byte_image. */
+        /** The float pixels; empty while the patch is compact (PATCH18), see get_packed_image. */
         mve::FloatImage::ConstPtr get_image(void) const;
         mve::ByteImage::ConstPtr get_validity_mask(void) const;
         mve::ByteImage::ConstPtr get_blending_mask(void) const;
@@ -147,28 +153,28 @@ TexturePatch::get_label(void) const {
 
 inline int
 TexturePatch::get_width(void) const {
-    return image != NULL ? image->width() : bytes->width();
+    return image != NULL ? image->width() : packed->width();
 }
 
 inline int
 TexturePatch::get_height(void) const {
-    return image != NULL ? image->height() : bytes->height();
+    return image != NULL ? image->height() : packed->height();
 }
 
 inline bool
-TexturePatch::keeps_bytes(void) const {
-    return keep_bytes;
+TexturePatch::keeps_packed(void) const {
+    return keep_packed;
 }
 
-inline mve::ByteImage::ConstPtr
-TexturePatch::get_byte_image(void) const {
-    return bytes;
+inline mve::RawImage::ConstPtr
+TexturePatch::get_packed_image(void) const {
+    return packed;
 }
 
 inline std::size_t
 TexturePatch::pixel_bytes(void) const {
     if (image != NULL) return image->get_byte_size();
-    return bytes != NULL ? bytes->get_byte_size() : 0;
+    return packed != NULL ? packed->get_byte_size() : 0;
 }
 
 inline mve::FloatImage::Ptr

@@ -127,8 +127,8 @@ generate_candidate(int label, TextureView const & texture_view,
         texcoords[i] = texcoords[i] - min;
     }
 
-    /* PATCH18: an 8-bit photo without tone mapping gives a patch that keeps its pixels as 8-bit - exactly the values the
-     * float patch would hold (v / 255) until a colour adjustment changes them */
+    /* PATCH18: an 8-bit photo without tone mapping gives a patch that keeps its pixels packed as 16-bit - the values the
+     * float patch would hold (v / 255), to 0.00003 */
     if (settings.patch18 && settings.tone_mapping == TONE_MAPPING_NONE
         && view_image->get_type() == mve::IMAGE_TYPE_UINT8) {
         mve::ByteImage::Ptr byte_image = mve::image::crop(texture_view.get_image<uint8_t>(), width, height, min_x, min_y,

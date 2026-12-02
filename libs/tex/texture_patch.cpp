@@ -25,9 +25,28 @@ TexturePatch::TexturePatch(int label, std::vector<std::size_t> const & faces,
     blending_mask = mve::ByteImage::create(get_width(), get_height(), 1);
 }
 
+/* PATCH18: a pixel value v packed as round((v - PACK_LOW) * PACK_SCALE): 65,536 steps from -0.5 to 1.5 */
+static float const PACK_LOW = -0.5f;
+static float const PACK_SCALE = 65535.0f / 2.0f;
+
+static inline uint16_t
+pack_value(float v) {
+    return static_cast<uint16_t>((v - PACK_LOW) * PACK_SCALE + 0.5f);
+}
+
+static inline float
+unpack_value(uint16_t q) {
+    return static_cast<float>(q) / PACK_SCALE + PACK_LOW;
+}
+
 TexturePatch::TexturePatch(int label, std::vector<std::size_t> const & faces,
     std::vector<math::Vec2f>  const & texcoords, mve::ByteImage::Ptr bytes)
-    : label(label), faces(faces), texcoords(texcoords), bytes(bytes), keep_bytes(true) {
+    : label(label), faces(faces), texcoords(texcoords), keep_packed(true) {
+
+    /* the values the float patch held (byte_to_float_image: v / 255), packed */
+    packed = mve::RawImage::create(bytes->width(), bytes->height(), bytes->channels());
+    for (int i = 0; i < bytes->get_value_amount(); ++i)
+        packed->at(i) = pack_value(static_cast<float>(bytes->at(i)) / 255.0f);
 
     validity_mask = mve::ByteImage::create(get_width(), get_height(), 1);
     validity_mask->fill(255);
@@ -39,8 +58,8 @@ TexturePatch::TexturePatch(TexturePatch const & texture_patch) {
     faces = std::vector<std::size_t>(texture_patch.faces);
     texcoords = std::vector<math::Vec2f>(texture_patch.texcoords);
     if (texture_patch.image != NULL) image = texture_patch.image->duplicate();
-    if (texture_patch.bytes != NULL) bytes = texture_patch.bytes->duplicate();
-    keep_bytes = texture_patch.keep_bytes;
+    if (texture_patch.packed != NULL) packed = texture_patch.packed->duplicate();
+    keep_packed = texture_patch.keep_packed;
     validity_mask = texture_patch.validity_mask->duplicate();
     if (texture_patch.blending_mask != NULL) {
         blending_mask = texture_patch.blending_mask->duplicate();
@@ -51,32 +70,37 @@ const float sqrt_2 = sqrt(2);
 
 void
 TexturePatch::to_float(void) {
-    if (image != NULL || bytes == NULL) return;
-    /* the same values as mve::image::byte_to_float_image: v / 255 */
-    image = mve::FloatImage::create(bytes->width(), bytes->height(), bytes->channels());
-    for (int i = 0; i < bytes->get_value_amount(); ++i)
-        image->at(i) = static_cast<float>(bytes->at(i)) / 255.0f;
-    bytes.reset();
+    if (image != NULL || packed == NULL) return;
+    image = mve::FloatImage::create(packed->width(), packed->height(), packed->channels());
+    for (int i = 0; i < packed->get_value_amount(); ++i)
+        image->at(i) = unpack_value(packed->at(i));
+    packed.reset();
+}
+
+mve::ByteImage::Ptr
+TexturePatch::atlas_bytes(void) const {
+    if (image != NULL) return mve::image::float_to_byte_image(image, 0.0f, 1.0f);
+    /* as float_to_byte_image(image, 0, 1) would make of the unpacked values: clipped to 0 .. 1, times 255, rounded */
+    mve::ByteImage::Ptr out = mve::ByteImage::create(packed->width(), packed->height(), packed->channels());
+    for (int i = 0; i < packed->get_value_amount(); ++i) {
+        float const value = 255.0f * std::min(1.0f, std::max(0.0f, unpack_value(packed->at(i))));
+        out->at(i) = static_cast<uint8_t>(value + 0.5f);
+    }
+    return out;
 }
 
 void
-TexturePatch::to_bytes(void) {
-    if (!keep_bytes || image == NULL) return;
-    /* A colour adjustment can push values past black or white; float keeps them, and the Poisson blending of local seam
-     * leveling uses them before the atlas clips them at the end. 8-bit would clip them now and the blending would come
-     * out differently around bright and dark spots (tested: up to 35 steps of 255). Such a patch stays float, so the
-     * 8-bit path differs from float by rounding only (at most 1 step). Half a step past either end is still rounding. */
-    float const lo = -0.5f / 255.0f, hi = 1.0f + 0.5f / 255.0f;
+TexturePatch::to_packed(void) {
+    if (!keep_packed || image == NULL) return;
+    /* a value beyond the packed range (-0.5 .. 1.5) leaves the patch float, as before PATCH18 (no adjustment seen comes near) */
+    float const low = PACK_LOW, high = PACK_LOW + 65535.0f / PACK_SCALE;
     for (int i = 0; i < image->get_value_amount(); ++i) {
         float const v = image->at(i);
-        if (!(v >= lo && v <= hi)) return;
+        if (!(v >= low && v <= high)) return;
     }
-    /* the same values as mve::image::float_to_byte_image(image, 0, 1), which the texture atlas applies at the end */
-    bytes = mve::ByteImage::create(image->width(), image->height(), image->channels());
-    for (int i = 0; i < image->get_value_amount(); ++i) {
-        float const value = 255.0f * std::min(1.0f, std::max(0.0f, image->at(i)));
-        bytes->at(i) = static_cast<uint8_t>(value + 0.5f);
-    }
+    packed = mve::RawImage::create(image->width(), image->height(), image->channels());
+    for (int i = 0; i < image->get_value_amount(); ++i)
+        packed->at(i) = pack_value(image->at(i));
     image.reset();
 }
 
@@ -84,7 +108,7 @@ void
 TexturePatch::adjust_colors(std::vector<math::Vec3f> const & adjust_values) {
     assert(blending_mask != NULL);
 
-    /* PATCH18: float while the colours change, 8-bit again afterwards */
+    /* PATCH18: float while the colours change, packed again afterwards */
     to_float();
 
     validity_mask->fill(0);
@@ -159,7 +183,7 @@ TexturePatch::adjust_colors(std::vector<math::Vec3f> const & adjust_values) {
         }
     }
 
-    to_bytes();
+    to_packed();
 }
 
 bool TexturePatch::valid_pixel(math::Vec2f pixel) const {
@@ -216,8 +240,7 @@ TexturePatch::get_pixel_value(math::Vec2f pixel) const {
         return color;
     }
 
-    /* PATCH18: bilinear on the 8-bit pixels, each taken as v / 255 like the float pixels it replaces (read only, so
-     * several threads may read one patch) */
+    /* PATCH18: bilinear on the packed pixels, each unpacked first (read only, so several threads may read one patch) */
     float const width = static_cast<float>(get_width());
     float const height = static_cast<float>(get_height());
     float const x = std::max(0.0f, std::min(width - 1.0f, pixel[0]));
@@ -231,10 +254,10 @@ TexturePatch::get_pixel_value(math::Vec2f pixel) const {
     float const w3 = y - static_cast<float>(floor_y);
     float const w2 = 1.0f - w3;
     for (int c = 0; c < 3; ++c) {
-        float const v00 = static_cast<float>(bytes->at(floor_x, floor_y, c)) / 255.0f;
-        float const v10 = static_cast<float>(bytes->at(floor_xp1, floor_y, c)) / 255.0f;
-        float const v01 = static_cast<float>(bytes->at(floor_x, floor_yp1, c)) / 255.0f;
-        float const v11 = static_cast<float>(bytes->at(floor_xp1, floor_yp1, c)) / 255.0f;
+        float const v00 = unpack_value(packed->at(floor_x, floor_y, c));
+        float const v10 = unpack_value(packed->at(floor_xp1, floor_y, c));
+        float const v01 = unpack_value(packed->at(floor_x, floor_yp1, c));
+        float const v11 = unpack_value(packed->at(floor_xp1, floor_yp1, c));
         color[c] = v00 * (w0 * w2) + v10 * (w1 * w2) + v01 * (w0 * w3) + v11 * (w1 * w3);
     }
     return color;

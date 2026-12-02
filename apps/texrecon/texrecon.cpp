@@ -203,12 +203,11 @@ int main(int argc, char **argv) {
         std::cout << "Generating texture patches:" << std::endl;
         tex::generate_texture_patches(graph, mesh, mesh_info, &texture_views,
             conf.settings, &vertex_projection_infos, &texture_patches);
-        /* PATCH18: how many patches are 8-bit now (a colour adjustment that pushes a value past black or white leaves its
-         * patch float), what their pixels take, and what they would take as float */
+        /* PATCH18: how many patches are packed now, what their pixels take, and what they would take as float */
         auto patch18_report = [&](char const * when) {
             std::size_t compact = 0, pixels = 0, held = 0;
             for (TexturePatch::ConstPtr texture_patch : texture_patches) {
-                if (texture_patch->get_byte_image() != NULL) compact += 1;
+                if (texture_patch->get_packed_image() != NULL) compact += 1;
                 pixels += static_cast<std::size_t>(texture_patch->get_width()) * texture_patch->get_height();
                 held += texture_patch->pixel_bytes();
             }
@@ -217,7 +216,7 @@ int main(int argc, char **argv) {
             if (conf.settings.patch18) {
                 std::snprintf(sizes, sizeof(sizes), "%.2f GiB (all float: %.2f GiB)", held / gib, pixels * 12.0 / gib);
                 std::cout << "\t[PATCH18] " << when << ": " << compact << " of " << texture_patches.size()
-                    << " texture patches 8-bit; " << pixels / 1000000 << " million pixels take " << sizes << std::endl;
+                    << " texture patches packed (16-bit); " << pixels / 1000000 << " million pixels take " << sizes << std::endl;
             } else {
                 std::snprintf(sizes, sizeof(sizes), "%.2f GiB", held / gib);
                 std::cout << "\t[PATCH18] off (--no_patch18), " << when << ": " << texture_patches.size()
