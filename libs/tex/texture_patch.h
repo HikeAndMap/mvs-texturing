@@ -27,6 +27,15 @@ struct PackRefusal {
     std::size_t not_a_number = 0;
     float lowest = 0.0f;        /* of the numbers */
     float highest = 0.0f;
+    /* where the values outside the range (or not a number) lie, by the patch's masks: inside a face (the blending mask
+     * 255, or 128 where local seam leveling set a seam pixel), in the ring of one pixel around the faces (blending mask
+     * 64, colour extrapolated from the face; local seam leveling makes it invalid), or elsewhere (outside both) */
+    std::size_t in_face = 0;
+    std::size_t in_ring = 0;
+    std::size_t elsewhere = 0;
+    bool number_in_face = false;    /* a number outside the range lies inside a face: then these two are set */
+    float lowest_in_face = 0.0f;
+    float highest_in_face = 0.0f;
     bool refused(void) const { return below + above + not_a_number > 0; }
 };
 

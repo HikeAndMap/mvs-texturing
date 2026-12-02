@@ -306,7 +306,7 @@ calculate_face_projection_infos(mve::TriangleMesh::ConstPtr mesh,
 void
 postprocess_face_infos(Settings const & settings,
         FaceProjectionInfos * face_projection_infos,
-        DataCosts * data_costs) {
+        DataCosts * data_costs, float * quality_percentile) {
 
     StepTimer step_timer;
     ProgressCounter face_counter("\tPostprocessing face infos",
@@ -362,6 +362,7 @@ postprocess_face_infos(Settings const & settings,
         hist_qualities.add(thread_hist);
     }
     float percentile = hist_qualities.get_approx_percentile(0.995f);
+    if (quality_percentile != nullptr) *quality_percentile = percentile;
     step_timer.step("highest quality and its 99.5 % mark");
 
     /* Calculate the costs. */
@@ -1587,9 +1588,46 @@ steep_faces(mve::TriangleMesh::ConstPtr mesh, std::vector<TextureView> const & t
         << " deg of their most straight-down view (" << views_dropped << " views left out)" << std::endl;
 }
 
+/**
+ * PATCH19: in nadir mode calculate_face_projection_infos keeps a view in which the mesh hides the face (a ray from one
+ * of its corners to the camera hits the mesh: a roof between a road and a slanted camera) with quality = score (at most 1),
+ * a view that sees it with quality = max(1, 10000 * score) (at least 1). Such a view could still paint the face once
+ * PATCH7 (vehicles) and PATCH8 (wires) had left out the views that see it, and the photometric outlier removal can then
+ * even leave out the remaining views that see it, as their colour (the road) is the minority against the hidden ones
+ * (the roof): Alfonso Tabora, 23 May 2026, a corrugated roof painted on a road across a drainage grate. Runs after PATCH8
+ * and before PATCH11 and the outlier removal: a face that keeps at least one view that sees it loses its hidden views;
+ * a face with hidden views only keeps them (no hole, as before).
+ */
+void
+drop_hidden_views(FaceProjectionInfos * face_projection_infos) {
+    std::int64_t const num_faces = static_cast<std::int64_t>(face_projection_infos->size());
+    long long faces_cleared = 0, views_dropped = 0, faces_only_hidden = 0, faces_with_views = 0;
+    #pragma omp parallel for schedule(dynamic, 65536) reduction(+:faces_cleared, views_dropped, faces_only_hidden, faces_with_views)
+    for (std::int64_t i = 0; i < num_faces; ++i) {
+        std::vector<FaceProjectionInfo> & infos = face_projection_infos->at(i);
+        if (infos.empty()) continue;
+        faces_with_views += 1;
+        std::size_t seen = 0;
+        for (FaceProjectionInfo const & info : infos)
+            if (info.quality >= 1.0f) seen += 1;
+        if (seen == infos.size()) continue;
+        if (seen == 0) {
+            faces_only_hidden += 1;
+            continue;
+        }
+        views_dropped += static_cast<long long>(infos.size() - seen);
+        infos.erase(std::remove_if(infos.begin(), infos.end(),
+            [](FaceProjectionInfo const & info) -> bool { return info.quality < 1.0f; }), infos.end());
+        faces_cleared += 1;
+    }
+    std::cout << "\t[PATCH19] " << faces_cleared << " of " << faces_with_views << " faces lost the views in which the mesh hides them ("
+        << views_dropped << " views left out), as a view that sees them is left; " << faces_only_hidden
+        << " faces have only views in which the mesh hides them and keep those" << std::endl;
+}
+
 void
 calculate_data_costs(mve::TriangleMesh::ConstPtr mesh, std::vector<TextureView> * texture_views,
-    Settings const & settings, DataCosts * data_costs) {
+    Settings const & settings, DataCosts * data_costs, float * quality_percentile) {
 
     std::size_t const num_faces = mesh->get_faces().size() / 3;
     std::size_t const num_views = texture_views->size();
@@ -1623,11 +1661,19 @@ calculate_data_costs(mve::TriangleMesh::ConstPtr mesh, std::vector<TextureView> 
         mask_ground(mesh, *texture_views, settings.masked_ground_file, &face_projection_infos);
         step_timer.step("[PATCH8] overhead wires");
     }
+    if (settings.nadir_mode && settings.geometric_visibility_test) {
+        if (settings.patch19) {
+            drop_hidden_views(&face_projection_infos);
+            step_timer.step("[PATCH19] hidden views");
+        } else {
+            std::cout << "\t[PATCH19] off (--no_patch19): views in which the mesh hides a face are kept" << std::endl;
+        }
+    }
     if (settings.nadir_mode && settings.steep_face_angle > 0.0f) {
         steep_faces(mesh, *texture_views, settings, &face_projection_infos);
         step_timer.step("[PATCH11] steep faces");
     }
-    postprocess_face_infos(settings, &face_projection_infos, data_costs);
+    postprocess_face_infos(settings, &face_projection_infos, data_costs, quality_percentile);
 }
 
 TEX_NAMESPACE_END

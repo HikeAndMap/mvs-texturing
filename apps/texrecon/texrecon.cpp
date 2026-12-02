@@ -105,8 +105,9 @@ int main(int argc, char **argv) {
         util::WallTimer rwtimer;
 
         tex::DataCosts data_costs(num_faces, texture_views.size());
+        float quality_percentile = 0.0f;
         if (conf.data_cost_file.empty()) {
-            tex::calculate_data_costs(mesh, &texture_views, conf.settings, &data_costs);
+            tex::calculate_data_costs(mesh, &texture_views, conf.settings, &data_costs, &quality_percentile);
 
             if (conf.write_intermediate_results) {
                 std::cout << "\tWriting data cost file... " << std::flush;
@@ -136,6 +137,27 @@ int main(int argc, char **argv) {
         timer.measure("Running MRF optimization");
         std::cout << "\tTook: " << rwtimer.get_elapsed_sec() << "s" << std::endl;
         step_timer.step("view selection, all together");
+
+        /* PATCH19: how many faces the chosen views paint although the mesh hides the face in them (with and without
+         * PATCH19, to compare): in nadir mode such a view has a cost above 1 - 1 / quality_percentile (its quality is
+         * below 1), a view that sees the face one at most that (see drop_hidden_views) */
+        if (conf.settings.nadir_mode && conf.settings.geometric_visibility_test && quality_percentile > 0.0f) {
+            float const seen_limit = 1.0f - std::min(1.0f, 1.0f / quality_percentile);
+            std::size_t painted = 0, painted_hidden = 0;
+            for (std::size_t i = 0; i < num_faces; ++i) {
+                std::size_t const label = graph.get_label(i);
+                if (label == 0) continue;
+                painted += 1;
+                for (auto const & entry : data_costs.col(static_cast<std::uint32_t>(i))) {
+                    if (entry.first + 1 != label) continue;
+                    if (entry.second > seen_limit) painted_hidden += 1;
+                    break;
+                }
+            }
+            std::cout << "\t[PATCH19] " << painted_hidden << " of " << painted
+                << " faces are painted from a view in which the mesh hides them"
+                << (conf.settings.patch19 ? "" : " (PATCH19 off)") << std::endl;
+        }
 
         /* Write labeling to file. */
         if (conf.write_intermediate_results || conf.write_labeling) {
@@ -219,8 +241,9 @@ int main(int argc, char **argv) {
                     << " texture patches packed (16-bit); " << pixels / 1000000 << " million pixels take " << sizes << std::endl;
                 /* the patches that could not be packed after a colour adjustment, and why */
                 std::size_t refused = 0, refused_pixels = 0, below = 0, above = 0, nan = 0, with_nan = 0;
-                float lowest = 0.0f, highest = 0.0f;
-                bool any = false;
+                std::size_t in_face = 0, in_ring = 0, elsewhere = 0;
+                float lowest = 0.0f, highest = 0.0f, lowest_in_face = 0.0f, highest_in_face = 0.0f;
+                bool any = false, any_in_face = false;
                 for (TexturePatch::ConstPtr texture_patch : texture_patches) {
                     PackRefusal const & r = texture_patch->get_pack_refusal();
                     if (!texture_patch->keeps_packed() || texture_patch->get_packed_image() != NULL || !r.refused()) continue;
@@ -230,6 +253,12 @@ int main(int argc, char **argv) {
                     if (r.not_a_number > 0) with_nan += 1;
                     if (!any) { lowest = r.lowest; highest = r.highest; any = true; }
                     lowest = std::min(lowest, r.lowest); highest = std::max(highest, r.highest);
+                    in_face += r.in_face; in_ring += r.in_ring; elsewhere += r.elsewhere;
+                    if (r.number_in_face) {
+                        if (!any_in_face) { lowest_in_face = r.lowest_in_face; highest_in_face = r.highest_in_face; any_in_face = true; }
+                        lowest_in_face = std::min(lowest_in_face, r.lowest_in_face);
+                        highest_in_face = std::max(highest_in_face, r.highest_in_face);
+                    }
                 }
                 if (refused > 0) {
                     char why[256];
@@ -237,6 +266,17 @@ int main(int argc, char **argv) {
                         below, above, nan, with_nan, lowest, highest);
                     std::cout << "\t[PATCH18] " << when << ": " << refused << " patches left float (" << refused_pixels / 1000000
                         << " million pixels): " << why << std::endl;
+                    /* where those values lie: inside a face they reach the map (clipped to black or white in the atlas);
+                     * in the ring of one pixel around the faces or elsewhere they do not (local seam leveling makes the
+                     * ring invalid) */
+                    char where[256];
+                    if (in_face > 0)
+                        std::snprintf(where, sizeof(where), "%zu inside a face (numbers from %.3f to %.3f), %zu in the ring of one pixel around the faces, %zu elsewhere",
+                            in_face, lowest_in_face, highest_in_face, in_ring, elsewhere);
+                    else
+                        std::snprintf(where, sizeof(where), "none inside a face, %zu in the ring of one pixel around the faces, %zu elsewhere",
+                            in_ring, elsewhere);
+                    std::cout << "\t[PATCH18] " << when << ": where those values lie: " << where << std::endl;
                 }
             } else {
                 std::snprintf(sizes, sizeof(sizes), "%.2f GiB", held / gib);

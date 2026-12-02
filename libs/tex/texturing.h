@@ -74,12 +74,14 @@ build_adjacency_graph(mve::TriangleMesh::ConstPtr mesh,
 void
 calculate_data_costs(mve::TriangleMesh::ConstPtr mesh,
     TextureViews * texture_views, Settings const & settings,
-    DataCosts * data_costs);
+    DataCosts * data_costs, float * quality_percentile = nullptr);
 
+/* quality_percentile (PATCH19): if given, the quality that a cost of 0 stands for - in nadir mode a view in which the
+ * mesh hides the face has a cost above 1 - 1 / quality_percentile, a view that sees it one at most that */
 void
 postprocess_face_infos(Settings const & settings,
     FaceProjectionInfos * projected_face_infos,
-    DataCosts * data_costs);
+    DataCosts * data_costs, float * quality_percentile = nullptr);
 
 /**
  * Runs the view selection procedure and saves the labeling in the graph

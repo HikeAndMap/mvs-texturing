@@ -140,6 +140,13 @@ struct Settings {
 
     float steep_face_angle = 45.0f;
     float steep_view_margin = 3.0f;
+
+    /* PATCH19: in nadir mode a view in which the mesh hides a face (the visibility test: a ray from a corner of the face
+     * to the camera hits the mesh, e.g. a roof between a road and a slanted camera) was kept with a tiny quality. After
+     * PATCH7 (vehicles), PATCH8 (wires) and the photometric outlier removal it could still paint the face: the roof's
+     * colour on the road. Now such a view is left out of a face that keeps at least one view that sees it; a face that
+     * only has hidden views keeps them (no hole). texrecon --no_patch19 switches it off (as before), for comparison. */
+    bool patch19 = true;
 };
 
 TEX_NAMESPACE_END

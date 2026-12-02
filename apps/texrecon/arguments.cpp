@@ -28,6 +28,7 @@
 #define SURVEY_MAX_ANGLE "survey_max_angle"
 #define WRITE_LABELING "write_labeling"
 #define NO_PATCH18 "no_patch18"
+#define NO_PATCH19 "no_patch19"
 
 Arguments parse_args(int argc, char **argv) {
     util::Arguments args;
@@ -126,6 +127,9 @@ Arguments parse_args(int argc, char **argv) {
         "Write the labeling (the view of every face) and the view names, also with no_intermediate_results");
     args.add_option('\0', NO_PATCH18, false,
         "Keep texture patches as float and all texture atlases in memory until the end (as before PATCH18; for comparison)");
+    args.add_option('\0', NO_PATCH19, false,
+        "In nadir mode keep the views in which the mesh hides a face, also where a view that sees it is left (as before "
+        "PATCH19; for comparison)");
     args.parse(argc, argv);
 
     Arguments conf;
@@ -206,6 +210,8 @@ Arguments parse_args(int argc, char **argv) {
                 conf.write_labeling = true;
             } else if (i->opt->lopt == NO_PATCH18) {
                 conf.settings.patch18 = false;
+            } else if (i->opt->lopt == NO_PATCH19) {
+                conf.settings.patch19 = false;
             } else {
                 throw std::invalid_argument("Invalid long option");
             }

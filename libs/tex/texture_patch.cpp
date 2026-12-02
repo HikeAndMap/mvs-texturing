@@ -97,14 +97,31 @@ TexturePatch::to_packed(void) {
     float const low = PACK_LOW, high = PACK_LOW + 65535.0f / PACK_SCALE;
     PackRefusal found;
     bool any = false;
+    int const channels = image->channels();
     for (int i = 0; i < image->get_value_amount(); ++i) {
         float const v = image->at(i);
-        if (v != v) { found.not_a_number++; continue; }
-        if (!any) { found.lowest = found.highest = v; any = true; }
-        found.lowest = std::min(found.lowest, v);
-        found.highest = std::max(found.highest, v);
-        if (v < low) found.below++;
-        else if (v > high) found.above++;
+        bool const nan = v != v;
+        if (nan) found.not_a_number++;
+        else {
+            if (!any) { found.lowest = found.highest = v; any = true; }
+            found.lowest = std::min(found.lowest, v);
+            found.highest = std::max(found.highest, v);
+            if (v < low) found.below++;
+            else if (v > high) found.above++;
+            else continue;
+        }
+        /* where it lies (PATCH18 check, 2026-12-02: values from -1579 to 1463 on Pityer - in pixels of the map or not?) */
+        int const pixel = i / channels;
+        uint8_t const blend = blending_mask != NULL ? blending_mask->at(pixel, 0) : 0;
+        if (blend == 255 || blend == 128) {
+            found.in_face++;
+            if (!nan) {
+                if (!found.number_in_face) { found.lowest_in_face = found.highest_in_face = v; found.number_in_face = true; }
+                found.lowest_in_face = std::min(found.lowest_in_face, v);
+                found.highest_in_face = std::max(found.highest_in_face, v);
+            }
+        } else if (blend == 64) found.in_ring++;
+        else found.elsewhere++;
     }
     refusal = found;
     if (found.refused()) return;
