@@ -20,6 +20,16 @@
 
 int const texture_patch_border = 1;
 
+/** PATCH18: why a patch could not be packed (to_packed): its values outside the packed range. */
+struct PackRefusal {
+    std::size_t below = 0;      /* values below -0.5 */
+    std::size_t above = 0;      /* values above 1.5 */
+    std::size_t not_a_number = 0;
+    float lowest = 0.0f;        /* of the numbers */
+    float highest = 0.0f;
+    bool refused(void) const { return below + above + not_a_number > 0; }
+};
+
 /**
   * Class representing a texture patch.
   * Contains additionaly to the rectangular part of the TextureView
@@ -50,6 +60,8 @@ class TexturePatch {
         mve::RawImage::Ptr packed;
         /* PATCH18: the patch is packed again after each colour adjustment */
         bool keep_packed = false;
+        /* PATCH18: why the last to_packed left it float (nothing refused when it was packed) */
+        PackRefusal refusal;
         mve::ByteImage::Ptr validity_mask;
         mve::ByteImage::Ptr blending_mask;
 
@@ -77,6 +89,8 @@ class TexturePatch {
         /** PATCH18: the pixels packed again when the patch keeps them so - unless a value lies beyond -0.5 .. 1.5 (never
           * seen): then the patch stays float, as before PATCH18. */
         void to_packed(void);
+        /** PATCH18: why the last to_packed left the patch float (refused() is false when it was packed or never tried). */
+        PackRefusal const & get_pack_refusal(void) const { return refusal; }
         /** PATCH18: the packed pixels while the patch is compact, else nothing. */
         mve::RawImage::ConstPtr get_packed_image(void) const;
         /** PATCH18: the 8-bit pixels the texture atlas takes: what float_to_byte_image(image, 0, 1) makes of the float

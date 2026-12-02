@@ -92,12 +92,23 @@ TexturePatch::atlas_bytes(void) const {
 void
 TexturePatch::to_packed(void) {
     if (!keep_packed || image == NULL) return;
-    /* a value beyond the packed range (-0.5 .. 1.5) leaves the patch float, as before PATCH18 (no adjustment seen comes near) */
+    /* a value beyond the packed range (-0.5 .. 1.5), or not a number, leaves the patch float, as before PATCH18; what was found is kept for the
+     * report (Pityer, 2026-12-02: 178 large patches stayed float after global seam leveling, why was not known) */
     float const low = PACK_LOW, high = PACK_LOW + 65535.0f / PACK_SCALE;
+    PackRefusal found;
+    bool any = false;
     for (int i = 0; i < image->get_value_amount(); ++i) {
         float const v = image->at(i);
-        if (!(v >= low && v <= high)) return;
+        if (v != v) { found.not_a_number++; continue; }
+        if (!any) { found.lowest = found.highest = v; any = true; }
+        found.lowest = std::min(found.lowest, v);
+        found.highest = std::max(found.highest, v);
+        if (v < low) found.below++;
+        else if (v > high) found.above++;
     }
+    refusal = found;
+    if (found.refused()) return;
+    refusal = PackRefusal();
     packed = mve::RawImage::create(image->width(), image->height(), image->channels());
     for (int i = 0; i < image->get_value_amount(); ++i)
         packed->at(i) = pack_value(image->at(i));

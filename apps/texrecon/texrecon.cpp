@@ -217,6 +217,27 @@ int main(int argc, char **argv) {
                 std::snprintf(sizes, sizeof(sizes), "%.2f GiB (all float: %.2f GiB)", held / gib, pixels * 12.0 / gib);
                 std::cout << "\t[PATCH18] " << when << ": " << compact << " of " << texture_patches.size()
                     << " texture patches packed (16-bit); " << pixels / 1000000 << " million pixels take " << sizes << std::endl;
+                /* the patches that could not be packed after a colour adjustment, and why */
+                std::size_t refused = 0, refused_pixels = 0, below = 0, above = 0, nan = 0, with_nan = 0;
+                float lowest = 0.0f, highest = 0.0f;
+                bool any = false;
+                for (TexturePatch::ConstPtr texture_patch : texture_patches) {
+                    PackRefusal const & r = texture_patch->get_pack_refusal();
+                    if (!texture_patch->keeps_packed() || texture_patch->get_packed_image() != NULL || !r.refused()) continue;
+                    refused += 1;
+                    refused_pixels += static_cast<std::size_t>(texture_patch->get_width()) * texture_patch->get_height();
+                    below += r.below; above += r.above; nan += r.not_a_number;
+                    if (r.not_a_number > 0) with_nan += 1;
+                    if (!any) { lowest = r.lowest; highest = r.highest; any = true; }
+                    lowest = std::min(lowest, r.lowest); highest = std::max(highest, r.highest);
+                }
+                if (refused > 0) {
+                    char why[256];
+                    std::snprintf(why, sizeof(why), "%zu values below -0.5, %zu above 1.5, %zu not a number (in %zu of them); values from %.3f to %.3f",
+                        below, above, nan, with_nan, lowest, highest);
+                    std::cout << "\t[PATCH18] " << when << ": " << refused << " patches left float (" << refused_pixels / 1000000
+                        << " million pixels): " << why << std::endl;
+                }
             } else {
                 std::snprintf(sizes, sizeof(sizes), "%.2f GiB", held / gib);
                 std::cout << "\t[PATCH18] off (--no_patch18), " << when << ": " << texture_patches.size()
