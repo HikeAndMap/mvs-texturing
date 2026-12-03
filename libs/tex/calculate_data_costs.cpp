@@ -137,6 +137,48 @@ photometric_outlier_detection(std::vector<FaceProjectionInfo> * infos, Settings 
     return true;
 }
 
+/* PATCH19 v6: the ground under the mesh, a grid written by ODX from PDAL's ground points (the grid PATCH8 makes in
+ * wire_ground.py, gaps filled): "HAMGRD01", int32 nx, int32 ny, float64 west, float64 north, float64 cell, then nx * ny
+ * float32 heights, row 0 the northernmost; mesh coordinates. */
+struct GroundGrid {
+    int nx = 0, ny = 0;
+    double west = 0.0, north = 0.0, cell = 0.0;
+    std::vector<float> z;
+
+    /* the ground height at (x, y), bilinear; NaN more than one cell outside the grid */
+    float height(double x, double y) const {
+        double const fx = (x - west) / cell - 0.5;
+        double const fy = (north - y) / cell - 0.5;
+        if (fx < -1.5 || fy < -1.5 || fx > nx + 0.5 || fy > ny + 0.5) return std::numeric_limits<float>::quiet_NaN();
+        double const cx = std::min(std::max(fx, 0.0), nx - 1.0);
+        double const cy = std::min(std::max(fy, 0.0), ny - 1.0);
+        int const x0 = std::min(static_cast<int>(cx), nx - 1), y0 = std::min(static_cast<int>(cy), ny - 1);
+        int const x1 = std::min(x0 + 1, nx - 1), y1 = std::min(y0 + 1, ny - 1);
+        double const ax = cx - x0, ay = cy - y0;
+        double const top = z[y0 * nx + x0] * (1.0 - ax) + z[y0 * nx + x1] * ax;
+        double const bottom = z[y1 * nx + x0] * (1.0 - ax) + z[y1 * nx + x1] * ax;
+        return static_cast<float>(top * (1.0 - ay) + bottom * ay);
+    }
+};
+
+static bool
+read_ground_grid(std::string const & path, GroundGrid * g) {
+    std::ifstream in(path.c_str(), std::ios::binary);
+    if (!in) return false;
+    char magic[8];
+    if (!in.read(magic, 8) || std::string(magic, 8) != "HAMGRD01") return false;
+    std::int32_t nx, ny;
+    double west, north, cell;
+    if (!in.read(reinterpret_cast<char *>(&nx), 4) || !in.read(reinterpret_cast<char *>(&ny), 4)
+        || !in.read(reinterpret_cast<char *>(&west), 8) || !in.read(reinterpret_cast<char *>(&north), 8)
+        || !in.read(reinterpret_cast<char *>(&cell), 8)) return false;
+    if (nx <= 0 || ny <= 0 || !(cell > 0.0) || static_cast<double>(nx) * ny > 2e9) return false;
+    g->z.resize(static_cast<std::size_t>(nx) * ny);
+    if (!in.read(reinterpret_cast<char *>(g->z.data()), static_cast<std::streamsize>(g->z.size() * sizeof(float)))) return false;
+    g->nx = nx; g->ny = ny; g->west = west; g->north = north; g->cell = cell;
+    return true;
+}
+
 void
 calculate_face_projection_infos(mve::TriangleMesh::ConstPtr mesh,
     std::vector<TextureView> * texture_views, Settings const & settings,
@@ -149,6 +191,39 @@ calculate_face_projection_infos(mve::TriangleMesh::ConstPtr mesh,
     std::size_t const num_views = texture_views->size();
 
     float const patch19_level_cos = std::cos(MATH_DEG2RAD(settings.hidden_level_angle));
+
+    /* PATCH19 v6: which faces are tried - those within ground_face_height of the ground (roads, yards, kerbs and the
+     * foot of a wall), not the crowns of trees or the roofs themselves. v5 tried every face: on Pityer the bumps of the
+     * tree crowns, metres high, hid each other, 12.6 % of the faces had only "hidden" views and the texture patches went
+     * from 7,974 to 17,381. Without a ground grid: the faces within 30 deg of level only (the scope of v3). */
+    std::vector<std::uint8_t> patch19_face;
+    if (settings.nadir_mode && settings.geometric_visibility_test) {
+        std::size_t const num_faces = faces.size() / 3;
+        patch19_face.assign(num_faces, 0);
+        GroundGrid grid;
+        bool const have_grid = !settings.ground_grid_file.empty() && read_ground_grid(settings.ground_grid_file, &grid);
+        std::size_t tried = 0;
+        float const level30 = std::cos(MATH_DEG2RAD(30.0f));
+        for (std::size_t f = 0; f < num_faces; ++f) {
+            math::Vec3f const centre = (vertices[faces[3 * f]] + vertices[faces[3 * f + 1]] + vertices[faces[3 * f + 2]]) / 3.0f;
+            bool yes;
+            if (have_grid) {
+                float const g = grid.height(centre[0], centre[1]);
+                yes = (g == g) && centre[2] - g <= settings.ground_face_height;
+            } else {
+                yes = std::abs(face_normals[f][2]) >= level30;
+            }
+            patch19_face[f] = yes ? 1 : 0;
+            tried += yes ? 1 : 0;
+        }
+        if (have_grid)
+            std::cout << "\t[PATCH19] ground grid " << grid.nx << " x " << grid.ny << " cells of " << grid.cell << " m: "
+                << tried << " of " << num_faces << " faces lie within " << settings.ground_face_height
+                << " m of the ground and are tried" << std::endl;
+        else
+            std::cout << "\t[PATCH19] " << (settings.ground_grid_file.empty() ? "no ground grid given" : "the ground grid cannot be read: " + settings.ground_grid_file)
+                << ", so only the " << tried << " of " << num_faces << " faces within 30 deg of level are tried" << std::endl;
+    }
 
     util::WallTimer timer;
     std::cout << "\tBuilding BVH from " << faces.size() / 3 << " faces... " << std::flush;
@@ -263,7 +338,7 @@ calculate_face_projection_infos(mve::TriangleMesh::ConstPtr mesh,
                  * the steep faces the stock test skips (vertical): only this flag, their visibility for texrecon itself
                  * stays as it was. A face that the stock test found visible is not tried (its rays cross nothing). */
                 bool hidden_high = false;
-                if (settings.nadir_mode && settings.geometric_visibility_test && (vertical || !visible)
+                if (!patch19_face.empty() && patch19_face[face_id] && (vertical || !visible)
                     && std::abs(up.dot(face_normal)) >= patch19_level_cos) {
                     math::Vec3f const centre = (v1 + v2 + v3) / 3.0f;
                     math::Vec3f const * corners[] = {&v1, &v2, &v3};

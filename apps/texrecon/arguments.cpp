@@ -31,6 +31,8 @@
 #define NO_PATCH19 "no_patch19"
 #define PATCH19_MIN_HEIGHT "patch19_min_height"
 #define PATCH19_LEVEL_ANGLE "patch19_level_angle"
+#define GROUND_GRID "ground_grid"
+#define PATCH19_GROUND_HEIGHT "patch19_ground_height"
 
 Arguments parse_args(int argc, char **argv) {
     util::Arguments args;
@@ -136,6 +138,10 @@ Arguments parse_args(int argc, char **argv) {
         "PATCH19: a view hides a face only if its ray to the camera crosses the mesh at least this many metres above the face [1.5]");
     args.add_option('\0', PATCH19_LEVEL_ANGLE, true,
         "PATCH19: only faces within this many degrees of level lose hidden views [90: every face]");
+    args.add_option('\0', GROUND_GRID, true,
+        "PATCH19: the ground under the mesh (HAMGRD01 grid from ODX); only faces near it lose views hidden behind a roof");
+    args.add_option('\0', PATCH19_GROUND_HEIGHT, true,
+        "PATCH19: a face within this many metres of the ground counts as ground [1.0]");
     args.parse(argc, argv);
 
     Arguments conf;
@@ -222,6 +228,10 @@ Arguments parse_args(int argc, char **argv) {
                 conf.settings.hidden_min_height = std::stof(i->arg);
             } else if (i->opt->lopt == PATCH19_LEVEL_ANGLE) {
                 conf.settings.hidden_level_angle = std::stof(i->arg);
+            } else if (i->opt->lopt == GROUND_GRID) {
+                conf.settings.ground_grid_file = i->arg;
+            } else if (i->opt->lopt == PATCH19_GROUND_HEIGHT) {
+                conf.settings.ground_face_height = std::stof(i->arg);
             } else {
                 throw std::invalid_argument("Invalid long option");
             }

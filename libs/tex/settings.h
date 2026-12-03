@@ -163,6 +163,11 @@ struct Settings {
     bool patch19 = true;
     float hidden_min_height = 1.5f;     /* metres (texrecon --patch19_min_height) */
     float hidden_level_angle = 90.0f;   /* degrees from level, 90 = every face (texrecon --patch19_level_angle) */
+    /* v6 (Pityer, 3 Dec 2026: v5 tried every face, and the crowns of trees hid each other - the texture patches more
+     * than doubled): only faces within ground_face_height of the ground are tried, the ground read from
+     * ground_grid_file (written by ODX from PDAL's ground points); without it the faces within 30 deg of level. */
+    std::string ground_grid_file;       /* texrecon --ground_grid */
+    float ground_face_height = 1.0f;    /* metres (texrecon --patch19_ground_height) */
 };
 
 TEX_NAMESPACE_END
