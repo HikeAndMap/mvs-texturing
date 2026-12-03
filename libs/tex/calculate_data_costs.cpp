@@ -1605,9 +1605,12 @@ steep_faces(mve::TriangleMesh::ConstPtr mesh, std::vector<TextureView> const & t
  * a view that sees it with quality = max(1, 10000 * score) (at least 1). Such a view could still paint the face once
  * PATCH7 (vehicles) and PATCH8 (wires) had left out the views that see it, and the photometric outlier removal can then
  * even leave out the remaining views that see it, as their colour (the road) is the minority against the hidden ones
- * (the roof): Alfonso Tabora, 23 May 2026, a corrugated roof painted on a road across a drainage grate. Runs after PATCH8
- * and before PATCH11 and the outlier removal: a face that keeps at least one view that sees it loses its hidden views;
- * a face with hidden views only keeps them (no hole, as before).
+ * (the roof): Alfonso Tabora, 23 May 2026, a corrugated roof painted on a road across a drainage grate. A face that
+ * keeps at least one view that sees it loses its hidden views; a face with hidden views only keeps them (no hole, as
+ * before).
+ * v3: runs right after PATCH4 (forced GCP squares), before PATCH10, PATCH7, PATCH8, PATCH11 and the outlier removal. Run
+ * after PATCH8 (v2), it came too late at the Alfonso grate: the vehicle and wire filters had already left out every view
+ * that sees the road there, so only the roof views were left and were kept.
  * v2: "hidden" is the hidden_high flag of calculate_face_projection_infos - only nearly level faces, only an obstacle at
  * least hidden_min_height above the face; the first version took every hit (quality below 1), also the bumps of a bushy
  * mesh, and on Pityer it doubled the texture patches. With PATCH19 off it only counts. kept (if given) receives, per face,
@@ -1673,6 +1676,13 @@ calculate_data_costs(mve::TriangleMesh::ConstPtr mesh, std::vector<TextureView> 
         force_views(mesh, *texture_views, settings.forced_views_file, &face_projection_infos);
         step_timer.step("[PATCH4] forced squares");
     }
+    /* PATCH19 v3: before the survey choice (PATCH10), the vehicles (PATCH7) and the wires (PATCH8), so that they choose
+     * among the views that see the face - and their own fallbacks (a vehicle in every view: keep them all; a wire in every
+     * view: the fewest wire cells) never end on a roof that is not there */
+    if (settings.nadir_mode && settings.geometric_visibility_test) {
+        drop_hidden_views(&face_projection_infos, settings, hidden_high_views);
+        step_timer.step("[PATCH19] hidden views");
+    }
     std::vector<std::vector<MaskedBox> > boxes;
     if (!settings.masked_boxes_file.empty()) {
         boxes = read_masked_boxes(settings.masked_boxes_file, *texture_views);
@@ -1688,10 +1698,6 @@ calculate_data_costs(mve::TriangleMesh::ConstPtr mesh, std::vector<TextureView> 
     if (!settings.masked_ground_file.empty()) {
         mask_ground(mesh, *texture_views, settings.masked_ground_file, &face_projection_infos);
         step_timer.step("[PATCH8] overhead wires");
-    }
-    if (settings.nadir_mode && settings.geometric_visibility_test) {
-        drop_hidden_views(&face_projection_infos, settings, hidden_high_views);
-        step_timer.step("[PATCH19] hidden views");
     }
     if (settings.nadir_mode && settings.steep_face_angle > 0.0f) {
         steep_faces(mesh, *texture_views, settings, &face_projection_infos);

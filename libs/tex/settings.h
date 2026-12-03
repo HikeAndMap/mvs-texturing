@@ -149,7 +149,9 @@ struct Settings {
      * v2 (Pityer, 3 Dec 2026: the first version counted every hit, also a bump of a bushy mesh next to the face, and
      * doubled the texture patches in vegetation): a view counts as hidden only for a face within hidden_level_angle of
      * level, and only if what the ray hits lies at least hidden_min_height above the face's corner - a roof over a road,
-     * not the surface's own bumps. */
+     * not the surface's own bumps.
+     * v3 (Alfonso grate, 3 Dec 2026): it runs before PATCH10, PATCH7 and PATCH8, so that the survey, vehicle and wire
+     * filters choose among the views that see a face; run after them it found only roof views left at the grate. */
     bool patch19 = true;
     float hidden_min_height = 1.5f;     /* metres (texrecon --patch19_min_height) */
     float hidden_level_angle = 30.0f;   /* degrees from level (texrecon --patch19_level_angle) */
