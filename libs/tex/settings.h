@@ -151,10 +151,15 @@ struct Settings {
      * level, and only if what the ray hits lies at least hidden_min_height above the face's corner - a roof over a road,
      * not the surface's own bumps.
      * v3 (Alfonso grate, 3 Dec 2026): it runs before PATCH10, PATCH7 and PATCH8, so that the survey, vehicle and wire
-     * filters choose among the views that see a face; run after them it found only roof views left at the grate. */
+     * filters choose among the views that see a face; run after them it found only roof views left at the grate.
+     * v4 (Alfonso curb, 3 Dec 2026): a view counts as hidden when the ray to the camera is still blocked when it starts
+     * hidden_min_height above the face - a roof or a wall, not a bump of the surface. v2/v3 measured the height of the
+     * nearest hit, which at the foot of a wall is the slope the 2.5D mesh makes there (the faces under a roof ghost at a
+     * curb leaned 2 to 77 deg, median 52), so the roof behind it was missed; and faces steeper than 60 deg (no stock
+     * visibility test in nadir mode) were never tried. Now every face is tried, the level limit is off by default. */
     bool patch19 = true;
     float hidden_min_height = 1.5f;     /* metres (texrecon --patch19_min_height) */
-    float hidden_level_angle = 30.0f;   /* degrees from level (texrecon --patch19_level_angle) */
+    float hidden_level_angle = 90.0f;   /* degrees from level, 90 = every face (texrecon --patch19_level_angle) */
 };
 
 TEX_NAMESPACE_END

@@ -231,16 +231,12 @@ calculate_face_projection_infos(mve::TriangleMesh::ConstPtr mesh,
                     continue;
 
                 bool visible = true;
-                bool hidden_high = false;
                 if (!vertical && settings.geometric_visibility_test) {
                     /* Viewing rays do not collide? */
 
                     math::Vec3f const * samples[] = {&v1, &v2, &v3};
                     // TODO: random monte carlo samples...
 
-                    /* PATCH19: in nadir mode, for a nearly level face, also whether what is in the way lies at least
-                     * hidden_min_height above the face (a roof), so every corner is tried until such a hit is found */
-                    bool const level = settings.nadir_mode && up.dot(face_normal) >= patch19_level_cos;
                     for (std::size_t k = 0; k < sizeof(samples) / sizeof(samples[0]); ++k) {
                         BVHTree::Ray ray;
                         ray.origin = *samples[k];
@@ -252,14 +248,42 @@ calculate_face_projection_infos(mve::TriangleMesh::ConstPtr mesh,
                         BVHTree::Hit hit;
                         if (bvh_tree.intersect(ray, &hit)) {
                             visible = false;
-                            if (!level) break;
-                            if (hit.t * ray.dir[2] >= settings.hidden_min_height) {
-                                hidden_high = true;
-                                break;
-                            }
+                            break;
                         }
                     }
                     if (!visible && !settings.nadir_mode) continue;
+                }
+
+                /* PATCH19 (v4): in nadir mode, is the view blocked even from hidden_min_height above the face? Then a
+                 * roof or a wall stands between the face and the camera, not a bump of the surface next to it or the
+                 * slope the 2.5D mesh makes at the foot of a wall (v2 measured the nearest hit, which at the foot of a
+                 * wall is that slope, and missed the roof behind it). Also for the steep faces the stock test skips
+                 * (vertical): only this flag, their visibility for texrecon itself stays as it was. A face that the
+                 * stock test found visible is not tried (a ray from higher up is then free as well). */
+                bool hidden_high = false;
+                if (settings.nadir_mode && settings.geometric_visibility_test && (vertical || !visible)
+                    && std::abs(up.dot(face_normal)) >= patch19_level_cos) {
+                    math::Vec3f const centre = (v1 + v2 + v3) / 3.0f;
+                    math::Vec3f const * corners[] = {&v1, &v2, &v3};
+                    math::Vec3f const * centre_only[] = {&centre};
+                    /* steep faces (many, and small next to a wall): their centre only; the others: every corner, as
+                     * the stock test */
+                    math::Vec3f const * const * samples = vertical ? centre_only : corners;
+                    std::size_t const num_samples = vertical ? 1 : 3;
+                    for (std::size_t k = 0; k < num_samples; ++k) {
+                        BVHTree::Ray ray;
+                        ray.origin = *samples[k] + math::Vec3f(0.0f, 0.0f, settings.hidden_min_height);
+                        ray.dir = view_pos - ray.origin;
+                        ray.tmax = ray.dir.norm();
+                        ray.tmin = ray.tmax * 0.0001f;
+                        ray.dir.normalize();
+
+                        BVHTree::Hit hit;
+                        if (bvh_tree.intersect(ray, &hit)) {
+                            hidden_high = true;
+                            break;
+                        }
+                    }
                 }
 
                 FaceProjectionInfo info = {j, static_cast<std::uint8_t>(hidden_high ? 1 : 0), 0.0f, math::Vec3f(0.0f, 0.0f, 0.0f)};
@@ -1611,10 +1635,10 @@ steep_faces(mve::TriangleMesh::ConstPtr mesh, std::vector<TextureView> const & t
  * v3: runs right after PATCH4 (forced GCP squares), before PATCH10, PATCH7, PATCH8, PATCH11 and the outlier removal. Run
  * after PATCH8 (v2), it came too late at the Alfonso grate: the vehicle and wire filters had already left out every view
  * that sees the road there, so only the roof views were left and were kept.
- * v2: "hidden" is the hidden_high flag of calculate_face_projection_infos - only nearly level faces, only an obstacle at
- * least hidden_min_height above the face; the first version took every hit (quality below 1), also the bumps of a bushy
- * mesh, and on Pityer it doubled the texture patches. With PATCH19 off it only counts. kept (if given) receives, per face,
- * the hidden views it still has, for the report of how many faces they paint.
+ * "hidden" is the hidden_high flag of calculate_face_projection_infos (v4: the ray to the camera is blocked even from
+ * hidden_min_height above the face); the first version took every hit (quality below 1), also the bumps of a bushy mesh,
+ * and on Pityer it doubled the texture patches. With PATCH19 off it only counts. kept (if given) receives, per face, the
+ * hidden views it still has, for the report of how many faces they paint.
  */
 void
 drop_hidden_views(FaceProjectionInfos * face_projection_infos, Settings const & settings, HiddenHighViews * kept) {
@@ -1647,10 +1671,13 @@ drop_hidden_views(FaceProjectionInfos * face_projection_infos, Settings const & 
                 if (info.hidden_high) ids.push_back(info.view_id);
         }
     }
-    char limits[96];
-    std::snprintf(limits, sizeof(limits), "at least %.1f m above a face within %.0f deg of level",
-        settings.hidden_min_height, settings.hidden_level_angle);
-    std::cout << "\t[PATCH19] views in which something " << limits << " hides it: " << faces_cleared << " of "
+    char limits[128];
+    if (settings.hidden_level_angle < 90.0f)
+        std::snprintf(limits, sizeof(limits), "blocked even %.1f m above a face within %.0f deg of level",
+            settings.hidden_min_height, settings.hidden_level_angle);
+    else
+        std::snprintf(limits, sizeof(limits), "blocked even %.1f m above the face", settings.hidden_min_height);
+    std::cout << "\t[PATCH19] views " << limits << ": " << faces_cleared << " of "
         << faces_with_views << " faces " << (settings.patch19 ? "lost them" : "would lose them (PATCH19 off)") << " ("
         << views_dropped << " views), as a view that sees them is left; " << faces_only_hidden
         << " faces have only such views and keep them" << std::endl;
