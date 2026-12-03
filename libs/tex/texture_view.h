@@ -29,9 +29,9 @@ TEX_NAMESPACE_BEGIN
 /** Struct containing the quality and mean color of a face within a view. */
 struct FaceProjectionInfo {
     std::uint16_t view_id;
-    /* PATCH19: 1 if in this view the mesh blocks the ray to the camera even when it starts settings.hidden_min_height
-     * above the face - a roof or a wall in the way, not a bump of the surface. In the padding after view_id: the record
-     * stays 20 bytes. */
+    /* PATCH19: 1 if the ray from the face to the camera of this view crosses the mesh somewhere at least
+     * settings.hidden_min_height above the face - a roof or a wall in the way, not a bump of the surface. In the padding
+     * after view_id: the record stays 20 bytes. */
     std::uint8_t hidden_high;
     float quality;
     math::Vec3f mean_color;

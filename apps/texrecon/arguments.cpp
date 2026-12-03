@@ -133,7 +133,7 @@ Arguments parse_args(int argc, char **argv) {
         "In nadir mode keep the views in which the mesh hides a face, also where a view that sees it is left (as before "
         "PATCH19; for comparison)");
     args.add_option('\0', PATCH19_MIN_HEIGHT, true,
-        "PATCH19: a view hides a face only if its ray to the camera is blocked even from this many metres above the face [1.5]");
+        "PATCH19: a view hides a face only if its ray to the camera crosses the mesh at least this many metres above the face [1.5]");
     args.add_option('\0', PATCH19_LEVEL_ANGLE, true,
         "PATCH19: only faces within this many degrees of level lose hidden views [90: every face]");
     args.parse(argc, argv);

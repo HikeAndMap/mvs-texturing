@@ -165,7 +165,7 @@ int main(int argc, char **argv) {
             }
             std::cout << "\t[PATCH19] " << painted_hidden << " of " << painted
                 << " faces are painted from a view in which the mesh hides them, " << painted_high
-                << " of them blocked even " << conf.settings.hidden_min_height << " m above them"
+                << " of them blocked " << conf.settings.hidden_min_height << " m or more above them"
                 << (conf.settings.patch19 ? "" : " (PATCH19 off)") << std::endl;
         }
 

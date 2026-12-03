@@ -156,7 +156,10 @@ struct Settings {
      * hidden_min_height above the face - a roof or a wall, not a bump of the surface. v2/v3 measured the height of the
      * nearest hit, which at the foot of a wall is the slope the 2.5D mesh makes there (the faces under a roof ghost at a
      * curb leaned 2 to 77 deg, median 52), so the roof behind it was missed; and faces steeper than 60 deg (no stock
-     * visibility test in nadir mode) were never tried. Now every face is tried, the level limit is off by default. */
+     * visibility test in nadir mode) were never tried. Now every face is tried, the level limit is off by default.
+     * v5 (Alfonso curb again): the ray started 1.5 m higher passed under the roof edge, which the mesh rounds off (it
+     * caught 7 of 111 faces). Now every crossing of the ray with the surface counts: a view is hidden when one of them
+     * lies at least hidden_min_height above the face (at the curb 100 of 111 faces, the roof 8.2 to 8.9 m above). */
     bool patch19 = true;
     float hidden_min_height = 1.5f;     /* metres (texrecon --patch19_min_height) */
     float hidden_level_angle = 90.0f;   /* degrees from level, 90 = every face (texrecon --patch19_level_angle) */

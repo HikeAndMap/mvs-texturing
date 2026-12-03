@@ -254,12 +254,14 @@ calculate_face_projection_infos(mve::TriangleMesh::ConstPtr mesh,
                     if (!visible && !settings.nadir_mode) continue;
                 }
 
-                /* PATCH19 (v4): in nadir mode, is the view blocked even from hidden_min_height above the face? Then a
-                 * roof or a wall stands between the face and the camera, not a bump of the surface next to it or the
-                 * slope the 2.5D mesh makes at the foot of a wall (v2 measured the nearest hit, which at the foot of a
-                 * wall is that slope, and missed the roof behind it). Also for the steep faces the stock test skips
-                 * (vertical): only this flag, their visibility for texrecon itself stays as it was. A face that the
-                 * stock test found visible is not tried (a ray from higher up is then free as well). */
+                /* PATCH19 (v5): in nadir mode, does the ray to the camera cross the surface anywhere at least
+                 * hidden_min_height above the face? Then a roof or a wall stands between the face and the camera, not a
+                 * bump of the surface next to it. Every crossing counts, not only the nearest: at the foot of a wall the
+                 * nearest is the slope the 2.5D mesh makes there (v2 measured only that one and missed the roof behind
+                 * it), and the mesh rounds a roof edge off, so a ray started 1.5 m higher passed under it (v4: at the
+                 * Alfonso curb photo 09-28-05 crosses the roof 8.2 to 8.9 m above the faces it painted red). Also for
+                 * the steep faces the stock test skips (vertical): only this flag, their visibility for texrecon itself
+                 * stays as it was. A face that the stock test found visible is not tried (its rays cross nothing). */
                 bool hidden_high = false;
                 if (settings.nadir_mode && settings.geometric_visibility_test && (vertical || !visible)
                     && std::abs(up.dot(face_normal)) >= patch19_level_cos) {
@@ -270,18 +272,25 @@ calculate_face_projection_infos(mve::TriangleMesh::ConstPtr mesh,
                      * the stock test */
                     math::Vec3f const * const * samples = vertical ? centre_only : corners;
                     std::size_t const num_samples = vertical ? 1 : 3;
-                    for (std::size_t k = 0; k < num_samples; ++k) {
+                    for (std::size_t k = 0; k < num_samples && !hidden_high; ++k) {
                         BVHTree::Ray ray;
-                        ray.origin = *samples[k] + math::Vec3f(0.0f, 0.0f, settings.hidden_min_height);
+                        ray.origin = *samples[k];
                         ray.dir = view_pos - ray.origin;
-                        ray.tmax = ray.dir.norm();
-                        ray.tmin = ray.tmax * 0.0001f;
+                        float const length = ray.dir.norm();
                         ray.dir.normalize();
-
-                        BVHTree::Hit hit;
-                        if (bvh_tree.intersect(ray, &hit)) {
-                            hidden_high = true;
-                            break;
+                        ray.tmax = length;
+                        ray.tmin = length * 0.0001f;
+                        /* every surface the ray crosses on its way to the camera, nearest first, until one lies at least
+                         * hidden_min_height above the face (the ray rises, so the later ones lie higher) */
+                        for (int crossing = 0; crossing < 64; ++crossing) {
+                            BVHTree::Hit hit;
+                            if (!bvh_tree.intersect(ray, &hit)) break;
+                            if (hit.t * ray.dir[2] >= settings.hidden_min_height) {
+                                hidden_high = true;
+                                break;
+                            }
+                            ray.tmin = hit.t + std::max(0.0001f, hit.t * 0.00001f);
+                            ray.tmax = length;
                         }
                     }
                 }
@@ -1635,8 +1644,8 @@ steep_faces(mve::TriangleMesh::ConstPtr mesh, std::vector<TextureView> const & t
  * v3: runs right after PATCH4 (forced GCP squares), before PATCH10, PATCH7, PATCH8, PATCH11 and the outlier removal. Run
  * after PATCH8 (v2), it came too late at the Alfonso grate: the vehicle and wire filters had already left out every view
  * that sees the road there, so only the roof views were left and were kept.
- * "hidden" is the hidden_high flag of calculate_face_projection_infos (v4: the ray to the camera is blocked even from
- * hidden_min_height above the face); the first version took every hit (quality below 1), also the bumps of a bushy mesh,
+ * "hidden" is the hidden_high flag of calculate_face_projection_infos (v5: the ray to the camera crosses the surface at
+ * least hidden_min_height above the face); the first version took every hit (quality below 1), also the bumps of a bushy mesh,
  * and on Pityer it doubled the texture patches. With PATCH19 off it only counts. kept (if given) receives, per face, the
  * hidden views it still has, for the report of how many faces they paint.
  */
@@ -1673,10 +1682,10 @@ drop_hidden_views(FaceProjectionInfos * face_projection_infos, Settings const & 
     }
     char limits[128];
     if (settings.hidden_level_angle < 90.0f)
-        std::snprintf(limits, sizeof(limits), "blocked even %.1f m above a face within %.0f deg of level",
+        std::snprintf(limits, sizeof(limits), "blocked %.1f m or more above a face within %.0f deg of level",
             settings.hidden_min_height, settings.hidden_level_angle);
     else
-        std::snprintf(limits, sizeof(limits), "blocked even %.1f m above the face", settings.hidden_min_height);
+        std::snprintf(limits, sizeof(limits), "blocked %.1f m or more above the face", settings.hidden_min_height);
     std::cout << "\t[PATCH19] views " << limits << ": " << faces_cleared << " of "
         << faces_with_views << " faces " << (settings.patch19 ? "lost them" : "would lose them (PATCH19 off)") << " ("
         << views_dropped << " views), as a view that sees them is left; " << faces_only_hidden
