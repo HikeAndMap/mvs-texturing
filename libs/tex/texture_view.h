@@ -29,6 +29,10 @@ TEX_NAMESPACE_BEGIN
 /** Struct containing the quality and mean color of a face within a view. */
 struct FaceProjectionInfo {
     std::uint16_t view_id;
+    /* PATCH19: 1 if in this view the mesh hides the (nearly level) face behind something at least
+     * settings.hidden_min_height above it - a roof, not a bump of the surface. In the padding after view_id: the record
+     * stays 20 bytes. */
+    std::uint8_t hidden_high;
     float quality;
     math::Vec3f mean_color;
 
@@ -36,6 +40,7 @@ struct FaceProjectionInfo {
         return view_id < other.view_id;
     }
 };
+static_assert(sizeof(FaceProjectionInfo) == 20, "PATCH19: FaceProjectionInfo must stay 20 bytes");
 
 /**
   * Class representing a view with specialized functions for texturing.

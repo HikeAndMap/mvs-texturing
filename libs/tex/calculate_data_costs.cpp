@@ -12,6 +12,7 @@
 #include <map>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <fstream>
 #include <sstream>
 #include <string>
@@ -147,6 +148,8 @@ calculate_face_projection_infos(mve::TriangleMesh::ConstPtr mesh,
 
     std::size_t const num_views = texture_views->size();
 
+    float const patch19_level_cos = std::cos(MATH_DEG2RAD(settings.hidden_level_angle));
+
     util::WallTimer timer;
     std::cout << "\tBuilding BVH from " << faces.size() / 3 << " faces... " << std::flush;
     BVHTree bvh_tree(faces, vertices);
@@ -228,12 +231,16 @@ calculate_face_projection_infos(mve::TriangleMesh::ConstPtr mesh,
                     continue;
 
                 bool visible = true;
+                bool hidden_high = false;
                 if (!vertical && settings.geometric_visibility_test) {
                     /* Viewing rays do not collide? */
-                   
+
                     math::Vec3f const * samples[] = {&v1, &v2, &v3};
                     // TODO: random monte carlo samples...
 
+                    /* PATCH19: in nadir mode, for a nearly level face, also whether what is in the way lies at least
+                     * hidden_min_height above the face (a roof), so every corner is tried until such a hit is found */
+                    bool const level = settings.nadir_mode && up.dot(face_normal) >= patch19_level_cos;
                     for (std::size_t k = 0; k < sizeof(samples) / sizeof(samples[0]); ++k) {
                         BVHTree::Ray ray;
                         ray.origin = *samples[k];
@@ -245,13 +252,17 @@ calculate_face_projection_infos(mve::TriangleMesh::ConstPtr mesh,
                         BVHTree::Hit hit;
                         if (bvh_tree.intersect(ray, &hit)) {
                             visible = false;
-                            break;
+                            if (!level) break;
+                            if (hit.t * ray.dir[2] >= settings.hidden_min_height) {
+                                hidden_high = true;
+                                break;
+                            }
                         }
                     }
                     if (!visible && !settings.nadir_mode) continue;
                 }
 
-                FaceProjectionInfo info = {j, 0.0f, math::Vec3f(0.0f, 0.0f, 0.0f)};
+                FaceProjectionInfo info = {j, static_cast<std::uint8_t>(hidden_high ? 1 : 0), 0.0f, math::Vec3f(0.0f, 0.0f, 0.0f)};
 
                 /* Calculate quality. */
                 if (texture_view->get_image()->get_type() == mve::IMAGE_TYPE_FLOAT){
@@ -1597,37 +1608,54 @@ steep_faces(mve::TriangleMesh::ConstPtr mesh, std::vector<TextureView> const & t
  * (the roof): Alfonso Tabora, 23 May 2026, a corrugated roof painted on a road across a drainage grate. Runs after PATCH8
  * and before PATCH11 and the outlier removal: a face that keeps at least one view that sees it loses its hidden views;
  * a face with hidden views only keeps them (no hole, as before).
+ * v2: "hidden" is the hidden_high flag of calculate_face_projection_infos - only nearly level faces, only an obstacle at
+ * least hidden_min_height above the face; the first version took every hit (quality below 1), also the bumps of a bushy
+ * mesh, and on Pityer it doubled the texture patches. With PATCH19 off it only counts. kept (if given) receives, per face,
+ * the hidden views it still has, for the report of how many faces they paint.
  */
 void
-drop_hidden_views(FaceProjectionInfos * face_projection_infos) {
-    std::int64_t const num_faces = static_cast<std::int64_t>(face_projection_infos->size());
+drop_hidden_views(FaceProjectionInfos * face_projection_infos, Settings const & settings, HiddenHighViews * kept) {
+    std::size_t const num_faces = face_projection_infos->size();
     long long faces_cleared = 0, views_dropped = 0, faces_only_hidden = 0, faces_with_views = 0;
-    #pragma omp parallel for schedule(dynamic, 65536) reduction(+:faces_cleared, views_dropped, faces_only_hidden, faces_with_views)
-    for (std::int64_t i = 0; i < num_faces; ++i) {
+    /* one core: it only reads a flag per view, and kept (if given) is filled in face order */
+    for (std::size_t i = 0; i < num_faces; ++i) {
         std::vector<FaceProjectionInfo> & infos = face_projection_infos->at(i);
         if (infos.empty()) continue;
         faces_with_views += 1;
-        std::size_t seen = 0;
+        std::size_t hidden = 0;
         for (FaceProjectionInfo const & info : infos)
-            if (info.quality >= 1.0f) seen += 1;
-        if (seen == infos.size()) continue;
-        if (seen == 0) {
+            if (info.hidden_high) hidden += 1;
+        if (hidden == 0) continue;
+        if (hidden < infos.size()) {
+            /* a view that sees the face is left: the hidden ones go (with PATCH19 on) */
+            faces_cleared += 1;
+            views_dropped += static_cast<long long>(hidden);
+            if (settings.patch19) {
+                infos.erase(std::remove_if(infos.begin(), infos.end(),
+                    [](FaceProjectionInfo const & info) -> bool { return info.hidden_high != 0; }), infos.end());
+                continue;
+            }
+        } else {
             faces_only_hidden += 1;
-            continue;
         }
-        views_dropped += static_cast<long long>(infos.size() - seen);
-        infos.erase(std::remove_if(infos.begin(), infos.end(),
-            [](FaceProjectionInfo const & info) -> bool { return info.quality < 1.0f; }), infos.end());
-        faces_cleared += 1;
+        if (kept != nullptr) {
+            std::vector<std::uint16_t> & ids = (*kept)[static_cast<std::uint32_t>(i)];
+            for (FaceProjectionInfo const & info : infos)
+                if (info.hidden_high) ids.push_back(info.view_id);
+        }
     }
-    std::cout << "\t[PATCH19] " << faces_cleared << " of " << faces_with_views << " faces lost the views in which the mesh hides them ("
-        << views_dropped << " views left out), as a view that sees them is left; " << faces_only_hidden
-        << " faces have only views in which the mesh hides them and keep those" << std::endl;
+    char limits[96];
+    std::snprintf(limits, sizeof(limits), "at least %.1f m above a face within %.0f deg of level",
+        settings.hidden_min_height, settings.hidden_level_angle);
+    std::cout << "\t[PATCH19] views in which something " << limits << " hides it: " << faces_cleared << " of "
+        << faces_with_views << " faces " << (settings.patch19 ? "lost them" : "would lose them (PATCH19 off)") << " ("
+        << views_dropped << " views), as a view that sees them is left; " << faces_only_hidden
+        << " faces have only such views and keep them" << std::endl;
 }
 
 void
 calculate_data_costs(mve::TriangleMesh::ConstPtr mesh, std::vector<TextureView> * texture_views,
-    Settings const & settings, DataCosts * data_costs, float * quality_percentile) {
+    Settings const & settings, DataCosts * data_costs, float * quality_percentile, HiddenHighViews * hidden_high_views) {
 
     std::size_t const num_faces = mesh->get_faces().size() / 3;
     std::size_t const num_views = texture_views->size();
@@ -1662,12 +1690,8 @@ calculate_data_costs(mve::TriangleMesh::ConstPtr mesh, std::vector<TextureView> 
         step_timer.step("[PATCH8] overhead wires");
     }
     if (settings.nadir_mode && settings.geometric_visibility_test) {
-        if (settings.patch19) {
-            drop_hidden_views(&face_projection_infos);
-            step_timer.step("[PATCH19] hidden views");
-        } else {
-            std::cout << "\t[PATCH19] off (--no_patch19): views in which the mesh hides a face are kept" << std::endl;
-        }
+        drop_hidden_views(&face_projection_infos, settings, hidden_high_views);
+        step_timer.step("[PATCH19] hidden views");
     }
     if (settings.nadir_mode && settings.steep_face_angle > 0.0f) {
         steep_faces(mesh, *texture_views, settings, &face_projection_infos);

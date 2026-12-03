@@ -145,8 +145,14 @@ struct Settings {
      * to the camera hits the mesh, e.g. a roof between a road and a slanted camera) was kept with a tiny quality. After
      * PATCH7 (vehicles), PATCH8 (wires) and the photometric outlier removal it could still paint the face: the roof's
      * colour on the road. Now such a view is left out of a face that keeps at least one view that sees it; a face that
-     * only has hidden views keeps them (no hole). texrecon --no_patch19 switches it off (as before), for comparison. */
+     * only has hidden views keeps them (no hole). texrecon --no_patch19 switches it off (as before), for comparison.
+     * v2 (Pityer, 3 Dec 2026: the first version counted every hit, also a bump of a bushy mesh next to the face, and
+     * doubled the texture patches in vegetation): a view counts as hidden only for a face within hidden_level_angle of
+     * level, and only if what the ray hits lies at least hidden_min_height above the face's corner - a roof over a road,
+     * not the surface's own bumps. */
     bool patch19 = true;
+    float hidden_min_height = 1.5f;     /* metres (texrecon --patch19_min_height) */
+    float hidden_level_angle = 30.0f;   /* degrees from level (texrecon --patch19_level_angle) */
 };
 
 TEX_NAMESPACE_END

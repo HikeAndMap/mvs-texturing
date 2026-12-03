@@ -106,8 +106,9 @@ int main(int argc, char **argv) {
 
         tex::DataCosts data_costs(num_faces, texture_views.size());
         float quality_percentile = 0.0f;
+        tex::HiddenHighViews hidden_high_views;
         if (conf.data_cost_file.empty()) {
-            tex::calculate_data_costs(mesh, &texture_views, conf.settings, &data_costs, &quality_percentile);
+            tex::calculate_data_costs(mesh, &texture_views, conf.settings, &data_costs, &quality_percentile, &hidden_high_views);
 
             if (conf.write_intermediate_results) {
                 std::cout << "\tWriting data cost file... " << std::flush;
@@ -154,8 +155,17 @@ int main(int argc, char **argv) {
                     break;
                 }
             }
+            /* v2: of those, the faces painted from a view in which something well above them hides them (a roof on a road) */
+            std::size_t painted_high = 0;
+            for (auto const & entry : hidden_high_views) {
+                std::size_t const label = graph.get_label(entry.first);
+                if (label == 0) continue;
+                for (std::uint16_t view : entry.second)
+                    if (static_cast<std::size_t>(view) + 1 == label) { painted_high += 1; break; }
+            }
             std::cout << "\t[PATCH19] " << painted_hidden << " of " << painted
-                << " faces are painted from a view in which the mesh hides them"
+                << " faces are painted from a view in which the mesh hides them, " << painted_high
+                << " of them behind something at least " << conf.settings.hidden_min_height << " m above them"
                 << (conf.settings.patch19 ? "" : " (PATCH19 off)") << std::endl;
         }
 

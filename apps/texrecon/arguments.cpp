@@ -29,6 +29,8 @@
 #define WRITE_LABELING "write_labeling"
 #define NO_PATCH18 "no_patch18"
 #define NO_PATCH19 "no_patch19"
+#define PATCH19_MIN_HEIGHT "patch19_min_height"
+#define PATCH19_LEVEL_ANGLE "patch19_level_angle"
 
 Arguments parse_args(int argc, char **argv) {
     util::Arguments args;
@@ -130,6 +132,10 @@ Arguments parse_args(int argc, char **argv) {
     args.add_option('\0', NO_PATCH19, false,
         "In nadir mode keep the views in which the mesh hides a face, also where a view that sees it is left (as before "
         "PATCH19; for comparison)");
+    args.add_option('\0', PATCH19_MIN_HEIGHT, true,
+        "PATCH19: a view hides a face only if what is in the way lies at least this many metres above the face [1.5]");
+    args.add_option('\0', PATCH19_LEVEL_ANGLE, true,
+        "PATCH19: only faces within this many degrees of level lose hidden views [30]");
     args.parse(argc, argv);
 
     Arguments conf;
@@ -212,6 +218,10 @@ Arguments parse_args(int argc, char **argv) {
                 conf.settings.patch18 = false;
             } else if (i->opt->lopt == NO_PATCH19) {
                 conf.settings.patch19 = false;
+            } else if (i->opt->lopt == PATCH19_MIN_HEIGHT) {
+                conf.settings.hidden_min_height = std::stof(i->arg);
+            } else if (i->opt->lopt == PATCH19_LEVEL_ANGLE) {
+                conf.settings.hidden_level_angle = std::stof(i->arg);
             } else {
                 throw std::invalid_argument("Invalid long option");
             }

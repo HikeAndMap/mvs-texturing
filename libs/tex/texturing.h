@@ -12,6 +12,8 @@
 
 #include <string>
 #include <vector>
+#include <unordered_map>
+#include <cstdint>
 
 #include "mve/mesh.h"
 #include "mve/mesh_info.h"
@@ -37,6 +39,8 @@ typedef UniGraph Graph;
 typedef SparseTable<std::uint32_t, std::uint16_t, float> DataCosts;
 typedef std::vector<std::vector<VertexProjectionInfo> > VertexProjectionInfos;
 typedef std::vector<std::vector<FaceProjectionInfo> > FaceProjectionInfos;
+/* PATCH19: per face, the views it still has in which something well above it hides it */
+typedef std::unordered_map<std::uint32_t, std::vector<std::uint16_t> > HiddenHighViews;
 
 /**
   * prepares the mesh for texturing
@@ -74,7 +78,7 @@ build_adjacency_graph(mve::TriangleMesh::ConstPtr mesh,
 void
 calculate_data_costs(mve::TriangleMesh::ConstPtr mesh,
     TextureViews * texture_views, Settings const & settings,
-    DataCosts * data_costs, float * quality_percentile = nullptr);
+    DataCosts * data_costs, float * quality_percentile = nullptr, HiddenHighViews * hidden_high_views = nullptr);
 
 /* quality_percentile (PATCH19): if given, the quality that a cost of 0 stands for - in nadir mode a view in which the
  * mesh hides the face has a cost above 1 - 1 / quality_percentile, a view that sees it one at most that */
