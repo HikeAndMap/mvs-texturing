@@ -92,8 +92,9 @@ TexturePatch::atlas_bytes(void) const {
 void
 TexturePatch::to_packed(void) {
     if (!keep_packed || image == NULL) return;
-    /* a value beyond the packed range (-0.5 .. 1.5), or not a number, leaves the patch float, as before PATCH18; what was found is kept for the
-     * report (Pityer, 2026-12-02: 178 large patches stayed float after global seam leveling, why was not known) */
+    /* a value beyond the packed range (-0.5 .. 1.5) inside a face, or not a number, leaves the patch float, as before PATCH18; a value
+     * beyond it outside the faces (the ring of one pixel around them, or elsewhere) is clamped into it (v3: on Pityer all of them lay
+     * in the ring, and they kept about half of the pixels float). What was found is kept for the report. */
     float const low = PACK_LOW, high = PACK_LOW + 65535.0f / PACK_SCALE;
     PackRefusal found;
     bool any = false;
@@ -122,13 +123,15 @@ TexturePatch::to_packed(void) {
             }
         } else if (blend == 64) found.in_ring++;
         else found.elsewhere++;
+        if (!nan && blend != 255 && blend != 128) found.clamped++;
     }
     refusal = found;
     if (found.refused()) return;
-    refusal = PackRefusal();
+    /* v3: packed, the values outside the range outside the faces clamped into it (found.clamped of them, kept for the
+     * report; refused() is false) */
     packed = mve::RawImage::create(image->width(), image->height(), image->channels());
     for (int i = 0; i < image->get_value_amount(); ++i)
-        packed->at(i) = pack_value(image->at(i));
+        packed->at(i) = pack_value(std::min(high, std::max(low, image->at(i))));
     image.reset();
 }
 

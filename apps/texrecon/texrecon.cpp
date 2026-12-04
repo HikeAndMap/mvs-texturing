@@ -288,6 +288,17 @@ int main(int argc, char **argv) {
                             in_ring, elsewhere);
                     std::cout << "\t[PATCH18] " << when << ": where those values lie: " << where << std::endl;
                 }
+                /* v3: the values outside the range outside the faces, clamped into it in the patches that were packed */
+                std::size_t clamped = 0, with_clamped = 0;
+                for (TexturePatch::ConstPtr texture_patch : texture_patches) {
+                    PackRefusal const & r = texture_patch->get_pack_refusal();
+                    if (texture_patch->get_packed_image() == NULL || r.clamped == 0) continue;
+                    clamped += r.clamped;
+                    with_clamped += 1;
+                }
+                if (clamped > 0)
+                    std::cout << "\t[PATCH18] " << when << ": " << clamped << " values outside -0.5 .. 1.5 outside the faces clamped into it, in "
+                        << with_clamped << " packed patches" << std::endl;
             } else {
                 std::snprintf(sizes, sizeof(sizes), "%.2f GiB", held / gib);
                 std::cout << "\t[PATCH18] off (--no_patch18), " << when << ": " << texture_patches.size()

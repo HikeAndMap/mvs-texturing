@@ -36,7 +36,13 @@ struct PackRefusal {
     bool number_in_face = false;    /* a number outside the range lies inside a face: then these two are set */
     float lowest_in_face = 0.0f;
     float highest_in_face = 0.0f;
-    bool refused(void) const { return below + above + not_a_number > 0; }
+    /* PATCH18 v3: the values outside the range that do not lie inside a face (in the ring or elsewhere) are clamped
+     * into it when the patch is packed: on Pityer every value outside the range lay in the ring of one pixel around
+     * the faces (from -1579 to 1463, a colour adjustment extrapolated far past a sliver face), none inside a face, and
+     * these few thousand values kept about half of all pixels float. Only a value inside a face, or not a number, keeps
+     * the patch float now. */
+    std::size_t clamped = 0;
+    bool refused(void) const { return not_a_number > 0 || in_face > 0; }
 };
 
 /**
